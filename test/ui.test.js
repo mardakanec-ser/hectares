@@ -1,0 +1,66 @@
+/* Приложение целиком с имитацией wialon.js: вход по sid, геозоны, прицеп, датчик, повтор при занятом сервере.
+   Запуск: node build.js && NODE_PATH=$(npm root -g) node --test test/ui.test.js */
+const test = require('node:test'), A = require('node:assert'), fs = require('fs'), path = require('path');
+const { chromium } = require('playwright');
+function fakeSdk() {
+  const log = window.__log = []; let busy = 2;
+  const M = 111320, la = 40, lo = 48, kx = M * Math.cos(la * Math.PI / 180), y = m => la + m / M, x = m => lo + m / kx;
+  const d = new Date(); const t0 = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, 8).getTime() / 1000;
+  const msgs = []; let t = t0;
+  for (let k = 0; k < 30; k++) for (let i = 0; i <= 50; i++) { msgs.push({ t, tp: 'ud', pos: { x: x(5 + 10 * k), y: y((k % 2 ? 50 - i : i) * 20), s: 9, c: 0, z: 0, sc: 9 }, p: {} }); t += 8; }
+  let loaded = [];
+  const svc = {
+    'core/search_items': p => ({ items: p.spec.itemsType === 'avl_unit' ? [{ id: 5, nm: 'Test <b>unit</b>', flds: {}, sens: { 1: { id: 1, n: 'Work' } } }]
+      : [{ id: 9, nm: 'Res', zl: { 1: { id: 1, n: 'A', t: 2 }, 2: { id: 2, n: 'line', t: 1 } }, trlrs: { 3: { id: 3, n: 'Plug', jp: { Width: '10', Deviation: '0' } } } }] }),
+    'resource/get_zone_data': p => p.col.map(id => ({ id, n: 'Zone A', t: 2, p: [[0, 0], [300, 0], [300, 1000], [0, 1000]].map(q => ({ x: x(q[0]), y: y(q[1]), r: 0 })) })),
+    'resource/get_trailer_bindings': () => ({ 3: [{ t: t0 - 86400 * 30, u: 5 }] }),
+    'messages/load_interval': p => { loaded = msgs.filter(m => m.t >= p.timeFrom && m.t <= p.timeTo); return { count: loaded.length, messages: loaded }; },
+    'unit/calc_sensors': () => loaded.map((_, i) => ({ 1: i < loaded.length / 2 ? 1 : 0 })), 'messages/unload': () => ({})
+  };
+  const S = { initSession: u => log.push('init ' + u), duplicate: (sid, u, c, cb) => { log.push('sid ' + sid); cb(0); }, loginAuthHash: (a, b, cb) => cb(8), loginToken: (a, b, cb) => cb(0), getCurrUser: () => ({ getName: () => 'u', getId: () => 1 }), getBaseGisUrl: () => 'https://local.test' };
+  window.wialon = { core: { Session: { getInstance: () => S }, Remote: { getInstance: () => ({ remoteCall: (n, p, cb) => { log.push(n); setTimeout(() => n === 'messages/load_interval' && busy-- > 0 ? cb(1003) : cb(0, svc[n](p))); } }) } } };
+}
+test('вход из Wialon Local и расчёт', async () => {
+  const b = await chromium.launch({ executablePath: process.env.CHROME || undefined }), p = await b.newPage(), errs = [];
+  p.on('pageerror', e => errs.push(e.message));
+  const route = r => { const u = new URL(r.request().url());
+    if (u.pathname === '/login.html') return r.fulfill({ contentType: 'text/html', body: 'login' });
+    if (u.host === 'app.test' || u.host === 'localhost:8765') return r.fulfill({ contentType: 'text/html', body: fs.readFileSync(path.join(__dirname, '../docs/index.html')) });
+    if (u.pathname === '/wsdk/script/wialon.js') return r.fulfill({ contentType: 'text/javascript', body: '(' + fakeSdk + ')()' });
+    return r.abort(); };
+  await p.route('**/*', route);
+  try {
+    await p.goto('https://app.test/?sid=abc123&baseUrl=https%3A%2F%2Flocal.test&lang=ru');
+    await p.click('#go'); await p.waitForSelector('.item', { timeout: 30000 });
+    A.ok(!p.url().includes('abc123'), 'sid убран из адресной строки');
+    A.match(await p.innerText('#kpi .big'), /^(29[,.]9|30[,.]0)/);
+    await p.click('.item'); A.equal(await p.locator('.item.sub b').innerText(), 'Test <b>unit</b>');
+    /* круг: скачать, открыть в чистом браузере, загрузить дважды, пересчитать */
+    const total = q => q.innerText('#kpi .big'), was = await total(p);
+    await p.click('.item.sub'); await p.fill('#card input >> nth=0', '8'); await p.press('#card input >> nth=0', 'Enter'); await p.waitForFunction(w => document.querySelector('#kpi .big').innerText !== w, was);
+    const edited = await total(p); A.match(edited, /^2[34][,.]/);
+    await p.click('#bB'); const [dl] = await Promise.all([p.waitForEvent('download'), p.click('.base button >> nth=0')]);
+    const file = path.join(require('os').tmpdir(), 'ha-test.hectares'); await dl.saveAs(file); A.match(dl.suggestedFilename(), /^baza_local\.test_.*\.hectares$/);
+    await p.waitForTimeout(700); await p.goto('https://app.test/?sid=abc123&baseUrl=https%3A%2F%2Flocal.test'); await p.waitForSelector('.item'); A.equal(await total(p), edited, 'сохранилось в браузере');
+    const c2 = await b.newContext(), z = await c2.newPage(); z.on('pageerror', e => errs.push(e.message)); await z.route('**/*', route);
+    const pick = async (q, click) => { const [fc] = await Promise.all([q.waitForEvent('filechooser'), click()]); await fc.setFiles(file); };
+    await z.goto('https://app.test/'); await pick(z, () => z.click('text=Открыть базу')); await z.waitForSelector('.item'); A.equal(await total(z), edited, 'без Wialon');
+    const c3 = await b.newContext(), y = await c3.newPage(); y.on('pageerror', e => errs.push(e.message)); await y.route('**/*', route);
+    await y.goto('https://app.test/?sid=abc123&baseUrl=https%3A%2F%2Flocal.test'); await y.waitForSelector('#go');
+    for (const re of [/новых 1, обновлено 0, без изменений 0/, /новых 0, обновлено 0, без изменений 1/]) { await y.click('#bB'); await pick(y, () => y.click('.base button >> nth=1')); await y.waitForFunction(r => new RegExp(r).test(document.querySelector('#msg').textContent), re.source); A.equal(await total(y), edited); }
+    await y.click('#go'); await y.waitForFunction(() => document.querySelector('#go').textContent === 'Посчитать' && document.querySelector('#prog').hidden); await y.waitForTimeout(300);
+    A.equal(await total(y), edited, 'пересчёт не задваивает и сохраняет захват'); A.match(await y.innerText('#bB'), /: 1 /);
+    await p.evaluate(() => localStorage.setItem('ha.opt', JSON.stringify({ sensor: 'work' })));
+    await p.goto('https://app.test/?sid=abc123&baseUrl=https%3A%2F%2Flocal.test'); await p.click('#go'); await p.waitForSelector('.item', { timeout: 30000 });
+    await p.waitForFunction(() => /^12[,.]/.test(document.querySelector('#kpi .big').innerText)) /* 15 га при захвате 8 м из 10 */;
+    await p.goto('https://app.test/?authHash=x&baseUrl=https%3A%2F%2Flocal.test'); await p.waitForSelector('#login .err');
+    /* вход через login.html с локального адреса и возврат с токеном */
+    await p.goto('http://localhost:8765/'); await p.fill('#login label:nth-of-type(1) input', 'https://local.test'); await p.click('#login .go');
+    await p.waitForURL('https://local.test/login.html*');
+    const back = new URL(p.url()).searchParams.get('redirect_uri'); A.equal(back, 'http://localhost:8765/');
+    await p.goto(back + '?access_token=tok123&user_name=u&svc_error=0'); await p.waitForSelector('#go');
+    A.equal(p.url(), 'http://localhost:8765/'); A.ok((await p.evaluate(() => window.__log)).includes('init https://local.test'));
+    await p.goto(back + '?svc_error=7'); await p.waitForSelector('#login .err');
+    A.deepEqual(errs, []);
+  } finally { await b.close(); }
+});

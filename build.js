@@ -1,0 +1,6 @@
+/* node build.js -> docs/index.html (один файл, без внешних зависимостей) */
+const fs = require('fs'), r = f => fs.readFileSync(__dirname + '/' + f, 'utf8');
+const js = ['vendor/leaflet.js', 'src/core.js', 'src/db.js', 'src/xlsx.js', 'src/i18n.js', 'src/api.js', 'src/demo.js', 'src/app.js'].map(r).join('\n;\n').replace(/<\/script/gi, '<\\/script').replace(/\/\/# sourceMappingURL.*/g, '');
+const css = r('vendor/leaflet.css').replace(/url\(images\/[^)]*\)/g, 'none') + r('src/style.css');
+fs.mkdirSync(__dirname + '/docs', { recursive: true });
+fs.writeFileSync(__dirname + '/docs/index.html', r('src/index.html').replace('/*CSS*/', () => css).replace('/*JS*/', () => js));
