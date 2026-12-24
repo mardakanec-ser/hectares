@@ -228,5 +228,5 @@
     return { area: field.area, covered: cov * g.k, overlap: over * g.k, gap: gap * g.k, rest: rest * g.k, gaps, grid: g, cnt, cls };
   }
 
-  root.HA = Object.assign(root.HA || {}, { projection, makeField, detect, coverage, dayStart, nextDay, DEFAULTS });
+  root.HA = Object.assign(root.HA || {}, { projection, inside, makeField, detect, coverage, dayStart, nextDay, DEFAULTS });
 })(typeof globalThis !== 'undefined' ? globalThis : window);

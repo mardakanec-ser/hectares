@@ -33,3 +33,20 @@ test('чужой и повреждённый файл отклоняются', a
   await A.rejects(D.fromBlob(new Blob(['{"a":1}']))); await A.rejects(D.fromBlob(new Blob(['xx'])));
   const d = base(); D.put(d, work(T)); const j = D.pack(d); j.works[0].dur = '<b>'; await A.rejects(D.fromBlob(new Blob([JSON.stringify(j)])));
 });
+require('../src/auto.js');
+const plot = (x, id, at) => { const p = HA.makeField({ id: 1, rid: 1, name: 'P' + id, type: 2, points: [[41, 48], [41, 48.01], [41.01, 48.01 + x], [41.01, 48 + x]].map(([lat, lon]) => ({ lat, lon })) }); p.id = 'auto_' + id; p.auto = { n: 1, gap: 10, at, off: false }; p.key = D.fieldKey(p); return p; };
+const withPlot = (p, w) => { const d = base(); d.fields.set(p.key, p); D.put(d, work(T, Object.assign({ fid: p.id, fk: p.key }, w))); return d; };
+test('один участок, найденный на двух компьютерах, не удваивает работу', async () => {
+  const a = withPlot(plot(0, 'a', 5), { at: 5 }), b = withPlot(plot(0.001, 'b', 6), { at: 6 });
+  D.merge(a, await D.fromBlob(await D.toBlob(b))); A.equal(a.works.size, 1); A.equal([...a.fields.values()].filter(f => f.auto).length, 1);
+  const w = [...a.works.values()][0]; A.ok(a.fields.has(w.fk)); A.equal(a.fields.get(w.fk).id, w.fid);
+});
+test('перенос участка сохраняет место трека на карте', () => {
+  const p = plot(0, 'a', 5), q = plot(0.003, 'a', 6), d = withPlot(p), w = [...d.works.values()][0], lon = p.proj.lon(w.seg[2]);
+  D.rehome(d, p, q); A.ok(Math.abs(q.proj.lon(w.seg[2]) - lon) < 1e-9);
+});
+test('отклонённый участок не возвращается из старого файла', async () => {
+  const p = plot(0, 'a', 5), d = withPlot(p), old = await D.toBlob(d); D.reject(d, p, 500); A.equal(d.works.size, 0);
+  D.merge(d, await D.fromBlob(old)); A.equal(d.works.size, 0); A.equal(d.fields.get(p.key).auto.off, true);
+  const e = D.empty('h'); D.merge(e, await D.fromBlob(old)); D.merge(e, await D.fromBlob(await D.toBlob(d))); A.equal(e.works.size, 0);
+});

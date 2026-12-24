@@ -42,8 +42,8 @@
     return {
       format: FORMAT, version: VERSION, host: db.host, saved: Date.now(), opt: db.opt,
       units: [...db.units].map(([id, u]) => ({ id, name: u.name, manual: u.manual || null, at: u.at || 0 })),
-      fields: [...db.fields].filter(([k]) => used.has(k)).map(([key, f]) => ({ key, id: f.id, name: f.name, ll: f.ll })),
-      works: [...db.works.values()].map(w => ({ u: w.u, fk: w.fk, fid: w.fid, day: w.day, t0: w.t0, t1: w.t1, dur: w.dur, dist: w.dist, max: w.max, width: w.width, offset: w.offset, mw: w.mw, mo: w.mo, aw: w.aw, ao: w.ao, tr: w.tr || null, off: w.off ? 1 : 0, res: w.res, gapHa: w.gapHa, at: w.at, seg: packSeg(w) })),
+      fields: [...db.fields].filter(([k, f]) => used.has(k) || f.auto).map(([key, f]) => ({ key, id: f.id, name: f.name, ll: f.ll, auto: f.auto })),
+      works: [...db.works.values()].map(w => ({ u: w.u, fk: w.fk, fid: w.fid, day: w.day, t0: w.t0, t1: w.t1, dur: w.dur, dist: w.dist, max: w.max, width: w.width, offset: w.offset, mw: w.mw, mo: w.mo, aw: w.aw, ao: w.ao, ew: w.ew, tr: w.tr || null, off: w.off ? 1 : 0, res: w.res, gapHa: w.gapHa, at: w.at, seg: packSeg(w) })),
       dead: [...db.dead]
     };
   }
@@ -57,10 +57,11 @@
       const m = root.HA.makeField({ id: 0, rid: 0, name: String(f.name), type: 2, points: f.ll.map(p => ({ lat: num(p[0], 'lat'), lon: num(p[1], 'lon') })) });
       if (!m) throw new Error('field');
       m.id = String(f.id); m.key = String(f.key); db.fields.set(m.key, m);
+      if (f.auto) m.auto = { n: num(f.auto.n, 'auto'), gap: num(f.auto.gap, 'auto'), at: num(f.auto.at, 'auto'), off: !!f.auto.off };
     }
     for (const w of j.works) {
       if (!db.fields.has(w.fk) || !db.units.has(w.u)) throw new Error('link');
-      const x = { u: w.u, fk: w.fk, fid: String(w.fid), tr: w.tr ? String(w.tr) : null, off: !!w.off, res: null, width: opt(w.width), offset: opt(w.offset) || 0, mw: opt(w.mw), mo: opt(w.mo), aw: opt(w.aw), ao: opt(w.ao), gapHa: opt(w.gapHa) };
+      const x = { u: w.u, fk: w.fk, fid: String(w.fid), tr: w.tr ? String(w.tr) : null, off: !!w.off, res: null, width: opt(w.width), offset: opt(w.offset) || 0, mw: opt(w.mw), mo: opt(w.mo), aw: opt(w.aw), ao: opt(w.ao), ew: opt(w.ew), gapHa: opt(w.gapHa) };
       for (const k of ['day', 't0', 't1', 'dur', 'dist', 'max', 'at']) x[k] = num(w[k], k);
       if (w.res && x.width) x.res = { covered: num(w.res.covered, 'res'), overlap: num(w.res.overlap, 'res'), gap: num(w.res.gap, 'res'), rest: num(w.res.rest, 'res') };
       Object.assign(x, unpackSeg(w.seg));
@@ -73,8 +74,31 @@
   const put = (db, w) => { db.works.set(id(w), w); return w; };
   function byPair(db) { const m = new Map(); for (const w of db.works.values()) { const k = w.u + '|' + w.fid; m.has(k) ? m.get(k).push(w) : m.set(k, [w]); } return m; }
 
+  /* Переносит работы участка from на участок to с пересчётом координат */
+  function rehome(db, from, to) {
+    for (const w of [...db.works.values()]) if (w.fk === from.key) {
+      db.works.delete(id(w));
+      const s = new Float64Array(w.seg.length);
+      for (let k = 0; k < s.length; k += 2) { s[k] = to.proj.x(from.proj.lon(w.seg[k])); s[k + 1] = to.proj.y(from.proj.lat(w.seg[k + 1])); }
+      Object.assign(w, { seg: s, fk: to.key, fid: to.id, res: null }); put(db, w);
+    }
+    db.fields.delete(from.key); db.fields.set(to.key, to);
+  }
+  /* «Не поле»: участок помнится, чтобы не предлагать его снова, а работы убираются */
+  function reject(db, f, at) { f.auto.off = true; f.auto.at = at; for (const [k, w] of [...db.works]) if (w.fid === f.id) { db.works.delete(k); db.dead.set(k, at); } }
+  /* Один и тот же участок, найденный на разных компьютерах, сводится к одному */
+  function matchAuto(db, other) {
+    for (const f of [...other.fields.values()]) if (f.auto) {
+      const e = [...db.fields.values()].find(x => x.auto && (x.id === f.id || root.HA.auto.overlap(x, f) > 0.5)); if (!e) continue;
+      const late = e.auto.at >= f.auto.at ? e : f, auto = Object.assign({}, late.auto), name = late.name;
+      if (e.key !== f.key) { if ((e.id === f.id ? f.auto.at > e.auto.at : f.area > e.area)) rehome(db, e, f); else rehome(other, f, e); }
+      const win = db.fields.get(e.key) || f; win.auto = auto; win.name = name;
+    }
+  }
+
   /* Добавляет other в db. При совпадении машины, поля и времени остаётся более поздняя запись. */
   function merge(db, other) {
+    matchAuto(db, other);
     const n = { added: 0, updated: 0, same: 0 }, idx = byPair(db);
     for (const [k, at] of other.dead) { const w = db.works.get(k); if (w && w.at < at) db.works.delete(k); if (!(db.dead.get(k) >= at)) db.dead.set(k, at); }
     for (const [k, w] of other.works) {
@@ -85,6 +109,7 @@
       put(db, w); hit.length ? n.updated++ : n.added++;
     }
     for (const [k, f] of other.fields) if (!db.fields.has(k)) db.fields.set(k, f);
+    for (const f of db.fields.values()) if (f.auto && f.auto.off) for (const [k, w] of [...db.works]) if (w.fid === f.id) db.works.delete(k);
     for (const [k, u] of other.units) { const e = db.units.get(k); if (!e || (e.at || 0) < u.at) db.units.set(k, Object.assign({}, e, u)); }
     if (other.opt && (!db.opt || (db.opt.at || 0) < (other.opt.at || 0))) db.opt = other.opt;
     return n;
@@ -126,5 +151,5 @@
   });
   const load = host => idb('readonly', s => s.get(host)), save = (host, rec) => idb('readwrite', s => s.put(rec, host));
 
-  root.HA = Object.assign(root.HA || {}, { db: { empty, fieldKey, pack, unpack, merge, replace, put, toBlob, fromBlob, load, save } });
+  root.HA = Object.assign(root.HA || {}, { db: { empty, fieldKey, pack, unpack, merge, replace, rehome, reject, put, toBlob, fromBlob, load, save } });
 })(typeof globalThis !== 'undefined' ? globalThis : window);

@@ -19,8 +19,9 @@
   const dt = (ts, o) => new Date(ts * 1000).toLocaleString(HA.locale(), o || { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const day = ts => dt(ts, { day: '2-digit', month: '2-digit', year: 'numeric' });
   const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const fname = f => f.name + (f.auto ? ' · ' + t('byTrack') : '');
   const pause = () => new Promise(r => setTimeout(r));
-  const OPT = Object.assign({}, HA.DEFAULTS, { sensor: '', gapHa: 1 }, store.get('opt', {}));
+  const OPT = Object.assign({}, HA.DEFAULTS, { sensor: '', gapHa: 1, auto: true }, store.get('opt', {}));
 
   let api, map, layers, S, B, unsaved = 0, saveTimer = 0, viewNo = 0;   // B — база работ, unsaved — изменения, которых нет в файле
   const fresh = () => ({ fields: [], units: [], pickU: new Set(), pickF: new Set(), works: [], total: new Map(), group: 'field', sel: null, open: new Set(), period: 'week', from: '', to: '', busy: false, ran: false, unions: new Map() });
@@ -88,6 +89,7 @@
     const has = new Map(S.units.map(u => [u.id, u]));
     for (const u of S.units) { const e = B.units.get(u.id); if (e) { e.name = u.name; u.manual = e.manual; } else B.units.set(u.id, { name: u.name, manual: null, at: 0 }); }
     for (const [id, e] of B.units) if (!has.has(id)) S.units.push({ id, name: e.name, manual: e.manual, width: null, offset: 0, sensors: [] });
+    S.fields = S.fields.filter(f => !f.auto || B.fields.get(f.key) === f);
     const ids = new Set(S.fields.filter(f => f.live).map(f => f.id));
     for (const f of B.fields.values()) if (!S.fields.includes(f)) { if (ids.has(f.id) && !f.old) { f.old = true; f.name += ' (' + t('oldShape') + ')'; } S.fields.push(f); }
   }
@@ -199,11 +201,11 @@
   function drop(kind) {
     const box = h('div', { cls: 'drop' }), pop = h('div', { cls: 'pop', hidden: true }), set = () => kind === 'U' ? S.pickU : S.pickF;
     const fill = s => {
-      const all = kind === 'U' ? S.units : S.fields.filter(i => !i.old), f = all.filter(i => i.name.toLowerCase().includes(s.toLowerCase()));
+      const all = kind === 'U' ? S.units : S.fields.filter(i => !i.old && !(i.auto && i.auto.off)), f = all.filter(i => i.name.toLowerCase().includes(s.toLowerCase()));
       const list = h('div', { cls: 'list' }, f.slice(0, 400).map(i => {
         const cb = h('input', { type: 'checkbox', checked: set().has(i.id), onchange: () => { cb.checked ? set().add(i.id) : set().delete(i.id); head(); view(); } });
         const inp = (k, name) => h('input', { type: 'number', step: '0.1', min: k === 'width' ? 0 : null, 'aria-label': i.name + ': ' + t(name), value: (i.manual && i.manual[k]) ?? i[k] ?? '', onchange: e => setWidth(i, k, e.target.value) });
-        return h('label', { cls: 'row' }, cb, h('span', {}, i.name), kind === 'U' ? h('span', { cls: 'w' }, inp('width', 'width'), inp('offset', 'shift')) : h('span', { cls: 'w' }, ha(i.area) + ' ' + t('ha')));
+        return h('label', { cls: 'row' }, cb, h('span', {}, kind === 'U' ? i.name : fname(i)), kind === 'U' ? h('span', { cls: 'w' }, inp('width', 'width'), inp('offset', 'shift')) : h('span', { cls: 'w' }, ha(i.area) + ' ' + t('ha')));
       }));
       return [kind === 'U' && h('div', { cls: 'cap' }, h('span'), h('span', {}, t('width') + ' · ' + t('shift'))), list];
     };
@@ -239,7 +241,7 @@
       w.tr = tr && tr.name; w.aw = (tr && tr.width) || w.unit.width; w.ao = tr ? tr.offset : w.unit.offset;
       w.mw = w.mw || m.width || null; w.mo = w.mo ?? m.offset ?? null;
     }
-    w.width = w.mw || w.aw || (bind ? null : w.unit.width) || null;
+    w.width = w.mw || w.aw || w.ew || (bind ? null : w.unit.width) || null;
     w.offset = w.mo ?? w.ao ?? 0;
     if (w.width) w.offset = Math.max(-w.width / 2, Math.min(w.width / 2, w.offset));
   }
@@ -249,10 +251,10 @@
     const [y0, m0, d0] = S.from.split('-').map(Number), [y1, m1, d1] = S.to.split('-').map(Number);
     if (!y0 || !y1 || S.from > S.to) return note(t('bad'));
     const from = new Date(y0, m0 - 1, d0, 0, OPT.startMin).getTime() / 1000, to = Math.min(new Date(y1, m1 - 1, d1 + 1, 0, OPT.startMin).getTime() / 1000, Math.ceil(Date.now() / 1000));
-    const units = S.units.filter(u => u.live && (!S.pickU.size || S.pickU.has(u.id))), fields = S.fields.filter(f => f.live && (!S.pickF.size || S.pickF.has(f.id)));
+    const units = S.units.filter(u => u.live && (!S.pickU.size || S.pickU.has(u.id))), fields = S.fields.filter(f => S.pickF.size ? S.pickF.has(f.id) && (f.live || f.auto) : f.live), search = OPT.auto && !S.pickF.size;
     S.busy = true; S.stop = false; viewNo++;
     note(''); head(); progress(0.02);
-    const failed = [], noSensor = [], chunks = [], fids = new Set(fields.map(f => f.id));
+    const failed = [], noSensor = [], chunks = [], fids = new Set(fields.map(f => f.id)), done = [];
     for (let a = from; a < to;) { let b = a; for (let k = 0; k < 5 && b < to; k++) b = HA.nextDay(b); chunks.push([a, Math.min(b, to)]); a = b; }
     const steps = units.length * chunks.length || 1;
     let k = 0, any = false;
@@ -260,23 +262,29 @@
       if (S.stop) break;
       try {
         let bind = null, full = true;
-        const found = [], hours = new Set();
+        const found = [], list = [], hours = new Set();
         if (OPT.sensor && !u.sensors.some(s => s.name.trim().toLowerCase() === OPT.sensor.trim().toLowerCase())) noSensor.push(u.name);
         for (const [a, b] of chunks) {
           if (S.stop) { full = false; break; }
           const p = await api.points(u, a, b, OPT.sensor);
           for (const x of p.t) hours.add(Math.floor(x / HOUR));
-          for (const f of fields) for (const w of HA.detect(p, f, OPT)) {
+          for (const f of fields) for (const w of HA.detect(p, f, f.auto ? Object.assign({}, OPT, { minRun: 20 }) : OPT)) {
             bind = bind || await api.bindings(u.id, from, to);
-            delete w.fieldId; found.push(Object.assign(w, { u: u.id, fid: f.id, fk: f.key, off: false, mw: null, mo: null, res: null, gapHa: null }));
+            found.push(record(w, u, f, f.auto && f.auto.gap));
           }
+          if (search) for (const x of HA.auto.patches(p, fields, OPT)) list.push(Object.assign(x, { u }));
           progress(++k / steps * 0.8); await pause();
         }
         if (!full) break;                             // прерванный расчёт машины в базу не попадает
-        const n = B.works.size, put = HA.db.replace(B, u.id, fids, from, to, hours, found, Date.now());
-        for (const w of put) { w.unit = u; w.field = B.fields.get(w.fk); applyWidth(w, bind); }
-        any = any || put.length > 0 || B.works.size !== n;
+        if (list.length && !bind) bind = await api.bindings(u.id, from, to);
+        done.push({ u, found, hours, bind, list });
       } catch (e) { failed.push(u.name + ' (' + e.message + ')'); }
+    }
+    if (search) { any = findPlots(done); adopt(); for (const f of B.fields.values()) if (f.auto) fids.add(f.id); }
+    for (const { u, found, hours, bind } of done) {
+      const n = B.works.size, put = HA.db.replace(B, u.id, fids, from, to, hours, found, Date.now());
+      for (const w of put) { w.unit = u; w.field = B.fields.get(w.fk); applyWidth(w, bind); }
+      any = any || put.length > 0 || B.works.size !== n;
     }
     S.busy = false;
     await view(true); S.ran = true; draw();
@@ -284,6 +292,34 @@
     const msg = [failed.length && t('failU') + ': ' + failed.join(', '), noSensor.length && t('noSens') + ': ' + noSensor.join(', ')].filter(Boolean).join('. ');
     note(msg, !failed.length);
     head();
+  }
+
+  function record(w, u, f, gap) { delete w.fieldId; return Object.assign(w, { u: u.id, fid: f.id, fk: f.key, off: false, mw: null, mo: null, ew: gap ? Math.round(gap * 10) / 10 : null, res: null, gapHa: null }); }
+  /* Участки без геозон: сводит находки всех машин, сверяет с уже известными и считает работы на них */
+  function findPlots(done) {
+    let any = false;
+    for (const g of HA.auto.group(done.flatMap(d => d.list))) {
+      const known = [...B.fields.values()].filter(f => f.auto && HA.auto.same(g, { field: f, ll: [], gap: g.gap }));
+      if (known.some(f => f.auto.off && HA.auto.overlap(g.field, f) > 0.5)) continue;
+      const on = known.filter(f => !f.auto.off), now = Date.now();
+      let f = on.find(x => HA.auto.share(g.field, x) > 0.95);
+      if (!f) {
+        const old = [...B.works.values()].filter(w => on.some(x => x.key === w.fk)).flatMap(w => HA.auto.lines(w, B.fields.get(w.fk)));
+        f = (old.length && HA.auto.contour(g.ll.concat(old), g.gap)) || g.field;
+        const n = on[0] ? on[0].auto.n : 1 + Math.max(0, ...[...B.fields.values()].map(x => x.auto ? x.auto.n : 0));
+        f.id = on[0] ? on[0].id : 'auto_' + f.proj.lat(0).toFixed(5) + '_' + f.proj.lon(0).toFixed(5);
+        f.name = on[0] ? on[0].name : t('plot') + ' ' + n; f.auto = { n, gap: g.gap, at: now, off: false }; f.key = HA.db.fieldKey(f);
+        on.forEach(x => HA.db.rehome(B, x, f)); B.fields.set(f.key, f); any = true;
+      }
+      for (const d of done) {
+        const mine = g.parts.filter(x => x.u === d.u); if (!mine.length) continue;
+        const p = { t: [], lat: [], lon: [], s: [], on: mine[0].pts.on ? [] : null }, seen = new Set();
+        const idx = mine.flatMap((x, a) => x.pts.t.map((v, b) => [v, a, b])).sort((a, b) => a[0] - b[0]);
+        for (const [v, a, b] of idx) if (!seen.has(v)) { seen.add(v); for (const k of Object.keys(p)) if (p[k]) p[k].push(mine[a].pts[k][b]); }
+        for (const w of HA.detect(p, f, Object.assign({}, OPT, { minRun: 0 }))) d.found.push(record(w, d.u, f, mine[0].gap));
+      }
+    }
+    return any;
   }
 
   const stat = c => ({ covered: c.covered, overlap: c.overlap, gap: c.gap, rest: c.rest });
@@ -336,10 +372,11 @@
       list.replaceChildren(S.busy ? '' : h('div', { id: 'empty' }, h('b', {}, t(S.ran ? 'nothing' : 'start')), t(S.ran ? 'nothingSub' : 'startSub')));
       $('#card').hidden = true; paintFields(); return;
     }
-    const ws = live(), tot = [...S.total.values()].filter(Boolean), T = k => sum(tot, x => x[k]), missing = ws.filter(w => !w.width).length;
+    const ws = live(), tot = [...S.total.values()].filter(Boolean), T = k => sum(tot, x => x[k]), missing = ws.filter(w => !w.width).length, autoHa = sum([...S.total].filter(([f, r]) => f.auto && r), x => x[1].covered);
     const cell = (a, b, c) => h('div', {}, h('dt', {}, c && h('i', { cls: 'dot', style: 'background:' + c }), a), h('dd', {}, b));
     kpi.replaceChildren(h('div', { cls: 'sub' }, t('done')), h('div', { cls: 'big' }, ha(T('covered')) + ' ', h('small', {}, t('ha'))),
       h('div', { cls: 'sub' }, t('once') + '. ' + t('bypass') + ': ' + ha(workHa(ws)) + ' ' + t('ha')),
+      autoHa > 0 ? h('div', { cls: 'sub' }, t('inclAuto') + ': ' + ha(autoHa) + ' ' + t('ha')) : '',
       h('dl', {}, cell(t('overlap'), ha(T('overlap')), 'var(--over)'), cell(t('gap'), ha(T('gap')), 'var(--gap)'), cell(t('time'), nf(hours(ws), 1) + ' ' + t('h')), cell(t('perf'), nf(perf(ws), 1) + ' ' + t('hah'))),
       missing ? h('div', { cls: 'need', style: 'margin-top:8px' }, t('outW') + ': ' + missing) : '');
     tabs.replaceChildren(...[['field', 'byField'], ['unit', 'byUnit'], ['day', 'byDay'], ['work', 'works']].map(([g, n]) =>
@@ -355,7 +392,7 @@
         const v = isF ? (tt ? tt.covered : 0) : workHa(on), noW = on.some(w => !w.width);
         out.push(h('button', { cls: 'item' + (isF && S.sel === k ? ' on' : ''), 'aria-expanded': String(open), onclick: () => {
           const now = isF ? !(open && S.sel === k) : !open; now ? S.open.add(id) : S.open.delete(id); if (isF) select(k); else draw();
-        } }, h('b', {}, (open ? '▾ ' : '▸ ') + (S.group === 'day' ? day(k) : k.name)), h('span', { cls: 'ha' }, ha(v) + ' ' + t('ha')),
+        } }, h('b', {}, (open ? '▾ ' : '▸ ') + (S.group === 'day' ? day(k) : isF ? fname(k) : k.name)), h('span', { cls: 'ha' }, ha(v) + ' ' + t('ha')),
           h('span', { cls: 'm' }, isF ? t('of') + ' ' + ha(k.area) + ' ' + t('ha') + (tt ? ' · ' + t('overlap').toLowerCase() + ' ' + ha(tt.overlap) : '') : nf(hours(on), 1) + ' ' + t('h') + ' · ' + nf(kms(on), 1) + ' ' + t('km')),
           h('span', { cls: 'm r' }, isF ? pct(v, k.area) : nf(perf(on), 1) + ' ' + t('hah')),
           noW && h('span', { cls: 'need' }, t('outW')), isF && tt && bar(tt, k)));
@@ -367,12 +404,14 @@
   }
   const bar = (r, f) => h('span', { cls: 'bar' }, [[r.covered - r.overlap, '--ok'], [r.overlap, '--over'], [r.gap, '--gap']].map(([v, c]) => h('i', { style: `width:${v / f.area * 100}%;background:var(${c})` })));
 
+  const guessed = w => w.width && !w.mw && !w.aw && w.width === w.ew;
   function row(w, full) {
-    const g = S.group, title = g === 'field' ? w.unit.name : g === 'unit' ? w.field.name : w.field.name + ' · ' + w.unit.name;
+    const g = S.group, title = g === 'field' ? w.unit.name : g === 'unit' ? fname(w.field) : fname(w.field) + ' · ' + w.unit.name;
     const e = h('div', { cls: 'item' + (full ? '' : ' sub') + (S.sel === w ? ' on' : '') + (w.off ? ' off' : ''), tabindex: 0, role: 'button', onclick: () => select(w), onkeydown: ev => { if (ev.target === e && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); select(w); } } },
       h('b', {}, title), h('span', { cls: 'ha' }, w.res ? ha(w.res.covered) + ' ' + t('ha') : '—'),
       h('span', { cls: 'm' }, dt(w.t0) + ' – ' + dt(w.t1, { hour: '2-digit', minute: '2-digit' }) + ' · ' + nf(w.dur / HOUR, 1) + ' ' + t('h')),
       h('span', { cls: 'm r' }, w.off ? t('skipped') : w.res ? pct(w.res.covered, w.field.area) : ''));
+    if (guessed(w)) e.append(h('span', { cls: 'm' }, t('guess') + ' ' + nf(w.width, 1) + ' ' + t('m')));
     if (!w.width) e.append(h('label', { cls: 'need', onclick: ev => ev.stopPropagation() }, t('needW') + ', m'.replace('m', HA.locale() === 'az-AZ' ? 'm' : 'м'), h('input', { type: 'number', min: 0, step: '0.1', onchange: ev => setWidth(w.unit, 'width', ev.target.value) })));
     return e;
   }
@@ -400,8 +439,8 @@
     for (const f of S.fields) {
       if ((S.pickF.size && !S.pickF.has(f.id)) || (!f.live && !has.has(f))) continue;
       const r = has.get(f), on = S.sel && (S.sel === f || S.sel.field === f);
-      const p = L.polygon(f.ll, { color: on ? '#fff' : r ? '#37d07c' : '#dfe8e0', weight: on ? 3 : 2, fillColor: '#1b7f46', fillOpacity: on || !r ? 0.04 : 0.15 + 0.45 * Math.min(1, r.covered / f.area) });
-      p.bindTooltip(h('span', {}, f.name + (r ? ' · ' + pct(r.covered, f.area) : '')), { permanent: S.fields.length <= 60, direction: 'center', className: 'lbl' });
+      const p = L.polygon(f.ll, { dashArray: f.auto ? '7 6' : null, color: on ? '#fff' : f.auto ? '#ffd24a' : r ? '#37d07c' : '#dfe8e0', weight: on ? 3 : 2, fillColor: '#1b7f46', fillOpacity: on || !r ? 0.04 : 0.15 + 0.45 * Math.min(1, r.covered / f.area) });
+      p.bindTooltip(h('span', {}, fname(f) + (r ? ' · ' + pct(r.covered, f.area) : '')), { permanent: S.fields.length <= 60, direction: 'center', className: 'lbl' });
       p.on('click', () => { if (has.has(f)) { S.open.add('field' + f.key); select(f); } });
       layers.f.addLayer(p);
     }
@@ -444,13 +483,15 @@
     box.hidden = false;
     const D = sum(ws, w => w.dist), T = sum(ws, w => w.dur);
     box.replaceChildren(h('button', { cls: 'x', 'aria-label': t('close'), onclick: () => { S.sel = null; layers.o.clearLayers(); box.hidden = true; draw(); } }, '×'),
-      h('h2', {}, isW ? f.name + ' · ' + x.unit.name : f.name),
+      h('h2', {}, isW ? fname(f) + ' · ' + x.unit.name : fname(f)),
       h('div', { cls: 'sub', style: 'color:var(--mut)' }, isW ? dt(x.t0) + ' – ' + dt(x.t1) + (x.tr ? ' · ' + x.tr : '') : [...new Set(ws.map(w => w.unit.name))].join(', ')),
       h('dl', {}, c && cell(t('done'), ha(c.covered) + ' ' + u + ' · ' + pct(c.covered, f.area), 'var(--ok)'), c && cell(t('overlap'), ha(c.overlap) + ' ' + u, 'var(--over)'), c && cell(t('gap'), ha(c.gap) + ' ' + u, 'var(--gap)'), c && cell(t('rest'), ha(c.rest) + ' ' + u, 'var(--rest)'),
         cell(t('dist'), nf(D / 1000, 1) + ' ' + t('km')), cell(t('time'), nf(T / HOUR, 1) + ' ' + t('h')), cell(t('avg'), nf(T ? D / T * 3.6 : 0, 1) + ' ' + t('kmh')), c && cell(t('perf'), nf(perf(ws), 1) + ' ' + t('hah'))),
       isW ? h('div', { cls: 'act' }, h('label', {}, t('width') + ' ', h('input', { type: 'number', min: 0, step: '0.1', value: x.width || '', onchange: e => setWidth(x.unit, 'width', e.target.value) })),
         h('label', {}, t('shift') + ' ', h('input', { type: 'number', step: '0.1', value: x.offset || 0, onchange: e => setWidth(x.unit, 'offset', e.target.value) })),
-        h('button', { onclick: async () => { x.off = !x.off; x.at = Date.now(); touched(); await view(); if (S.sel) card(x, c, ws); } }, t(x.off ? 'back' : 'skip'))) : '');
+        h('button', { onclick: async () => { x.off = !x.off; x.at = Date.now(); touched(); await view(); if (S.sel) card(x, c, ws); } }, t(x.off ? 'back' : 'skip')), guessed(x) && h('span', { style: 'color:var(--mut)' }, t('guessH')))
+        : f.auto ? h('div', { cls: 'act' }, h('label', {}, t('name') + ' ', h('input', { value: f.name, maxlength: 60, onchange: e => { f.name = e.target.value.trim() || f.name; f.auto.at = Date.now(); touched(); draw(); card(x, c, ws); } })),
+          h('button', { onclick: () => { HA.db.reject(B, f, Date.now()); S.pickF.delete(f.id); touched(); view(); } }, t('notField')), h('span', { style: 'color:var(--mut)' }, t('autoH'))) : '');
   }
 
   /* ---------- настройки и Excel ---------- */
@@ -459,15 +500,17 @@
     const F = {
       start: h('input', { type: 'time', value: hm }), run: h('select', {}, [80, 60, 40, 20].map(v => h('option', { value: v, selected: v === OPT.minRun }, v + '%'))),
       turn: h('input', { type: 'number', min: 0, max: 60, value: OPT.turnSec / 60 }), max: h('input', { type: 'number', min: 0, value: OPT.maxSpeed }), sens: h('input', { value: OPT.sensor }),
-      gap: h('input', { type: 'number', min: 0.01, step: '0.1', value: OPT.gapHa }), low: h('input', { type: 'checkbox', checked: OPT.lowSpeed })
+      gap: h('input', { type: 'number', min: 0.01, step: '0.1', value: OPT.gapHa }), low: h('input', { type: 'checkbox', checked: OPT.lowSpeed }), auto: h('input', { type: 'checkbox', checked: OPT.auto })
     };
+    const hid = [...B.fields.values()].filter(f => f.auto && f.auto.off);
     F.run.value = OPT.minRun;
     const line = (n, i, s) => h('label', { cls: 'f' }, h('span', {}, t(n)), i, s && h('small', {}, t(s)));
     const d = h('dialog', {}, h('form', { method: 'dialog', onsubmit: () => {
       const [a, b] = (F.start.value || '00:00').split(':').map(Number), n = (e, z) => { const v = parseFloat(e.value); return isFinite(v) && v >= 0 ? v : z; };
-      Object.assign(OPT, { startMin: a * 60 + b, minRun: +F.run.value, turnSec: n(F.turn, 2) * 60, maxSpeed: n(F.max, 0), sensor: F.sens.value.trim(), gapHa: n(F.gap, 1) || 1, lowSpeed: F.low.checked, at: Date.now() });
+      Object.assign(OPT, { startMin: a * 60 + b, minRun: +F.run.value, turnSec: n(F.turn, 2) * 60, maxSpeed: n(F.max, 0), sensor: F.sens.value.trim(), gapHa: n(F.gap, 1) || 1, lowSpeed: F.low.checked, auto: F.auto.checked, at: Date.now() });
       B.opt = Object.assign({}, OPT); store.set('opt', OPT); if (S.works.length || S.ran) note(t('recalc'), true);
-    } }, h('h2', {}, t('settings')), line('sStart', F.start), line('sRun', F.run, 'sRunH'), line('sTurn', F.turn, 'sTurnH'), line('sMax', F.max, 'sMaxH'), line('sSens', F.sens, 'sSensH'), line('sGap', F.gap, 'sGapH'), line('sLow', F.low),
+    } }, h('h2', {}, t('settings')), line('sStart', F.start), line('sRun', F.run, 'sRunH'), line('sTurn', F.turn, 'sTurnH'), line('sMax', F.max, 'sMaxH'), line('sSens', F.sens, 'sSensH'), line('sGap', F.gap, 'sGapH'), line('sLow', F.low), line('sAuto', F.auto, 'sAutoH'),
+      hid.length ? h('button', { type: 'button', onclick: () => { hid.forEach(f => { f.auto.off = false; f.auto.at = Date.now(); }); touched(); d.close(); note(t('recalc'), true); } }, t('unhide') + ': ' + hid.length) : '',
       h('div', { cls: 'act' }, h('button', { type: 'button', onclick: () => d.close() }, t('cancel')), h('button', { cls: 'go' }, t('save')))));
     d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();
   }
@@ -475,10 +518,10 @@
     const H = 1e4, u = ', ' + t('ha'), ws = live(), fs = [...S.total].filter(x => x[1]), by = new Map();
     for (const w of ws) by.has(w.unit) ? by.get(w.unit).push(w) : by.set(w.unit, [w]);
     const sheets = [
-      { name: t('byField'), widths: [30], rows: [[t('field'), t('area'), t('done') + u, t('pct'), t('overlap') + u, t('gap') + u, t('rest') + u], ...fs.map(([f, r]) => [f.name, f.area / H, r.covered / H, r.covered / f.area * 100, r.overlap / H, r.gap / H, r.rest / H])] },
+      { name: t('byField'), widths: [30], rows: [[t('field'), t('area'), t('done') + u, t('pct'), t('overlap') + u, t('gap') + u, t('rest') + u], ...fs.map(([f, r]) => [fname(f), f.area / H, r.covered / H, r.covered / f.area * 100, r.overlap / H, r.gap / H, r.rest / H])] },
       { name: t('byUnit'), widths: [30], rows: [[t('unit'), t('done') + u, t('time') + ', ' + t('h'), t('dist') + ', ' + t('km'), t('perf') + ', ' + t('hah')], ...[...by].map(([k, a]) => [k.name, workHa(a) / H, hours(a), kms(a), perf(a)])] },
       { name: t('works'), widths: [30, 24, 18, 18, 24], rows: [[t('field'), t('unit'), t('begin'), t('end'), t('width'), t('done') + u, t('pct'), t('overlap') + u, t('gap') + u, t('time') + ', ' + t('h'), t('dist') + ', ' + t('km'), t('avg') + ', ' + t('kmh')],
-        ...ws.map(w => [w.field.name, w.unit.name, dt(w.t0, { dateStyle: 'short', timeStyle: 'short' }), dt(w.t1, { dateStyle: 'short', timeStyle: 'short' }), w.width || t('needW'), w.res && w.res.covered / H, w.res && w.res.covered / w.field.area * 100, w.res && w.res.overlap / H, w.res && w.res.gap / H, w.dur / HOUR, w.dist / 1000, w.dist / w.dur * 3.6])] }
+        ...ws.map(w => [fname(w.field), w.unit.name, dt(w.t0, { dateStyle: 'short', timeStyle: 'short' }), dt(w.t1, { dateStyle: 'short', timeStyle: 'short' }), w.width || t('needW'), w.res && w.res.covered / H, w.res && w.res.covered / w.field.area * 100, w.res && w.res.overlap / H, w.res && w.res.gap / H, w.dur / HOUR, w.dist / 1000, w.dist / w.dur * 3.6])] }
     ];
     saveFile(`hectares_${S.from}_${S.to}.xlsx`, HA.xlsx(sheets));
   }

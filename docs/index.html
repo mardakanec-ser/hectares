@@ -1005,7 +1005,148 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
     return { area: field.area, covered: cov * g.k, overlap: over * g.k, gap: gap * g.k, rest: rest * g.k, gaps, grid: g, cnt, cls };
   }
 
-  root.HA = Object.assign(root.HA || {}, { projection, makeField, detect, coverage, dayStart, nextDay, DEFAULTS });
+  root.HA = Object.assign(root.HA || {}, { projection, inside, makeField, detect, coverage, dayStart, nextDay, DEFAULTS });
+})(typeof globalThis !== 'undefined' ? globalThis : window);
+
+;
+/* Поиск работы по одному треку, без геозоны: соседние параллельные проходы собираются в участок. */
+(function (root) {
+  'use strict';
+  const STEP = 10, SIDE = 40, CELL = 40, MAX_FIELD = 1e7;   // м; геозоны крупнее 1000 га полями не считаются
+  const has = (f, la, lo) => la >= f.llbox[0] && la <= f.llbox[2] && lo >= f.llbox[1] && lo <= f.llbox[3] && root.HA.inside(f.poly, f.proj.x(lo), f.proj.y(la));
+  const median = a => { if (!a.length) return 0; a.sort((x, y) => x - y); return a[a.length >> 1]; };
+
+  function hash(X, Y) {
+    const m = new Map(), key = (a, b) => a * 1e6 + b;
+    for (let i = 0; i < X.length; i++) { const k = key(Math.floor(X[i] / CELL), Math.floor(Y[i] / CELL)); const c = m.get(k); c ? c.push(i) : m.set(k, [i]); }
+    return (i, r, fn) => {
+      const a = Math.floor(X[i] / CELL), b = Math.floor(Y[i] / CELL);
+      for (let p = a - r; p <= a + r; p++) for (let q = b - r; q <= b + r; q++) { const c = m.get(key(p, q)); if (c) for (const j of c) fn(j); }
+    };
+  }
+
+  /* Участки одной машины: [{ll: точки проходов, gap: расстояние между проходами, pts: кусок трека}] */
+  function patches(p, zones, o) {
+    const n = p.t.length; if (n < 10) return [];
+    const small = zones.filter(f => f.area <= MAX_FIELD), P = root.HA.projection(p.lat[0], p.lon[0]), vmax = o.maxSpeed || 30;
+    const X = [], Y = [], HX = [], HY = [], S = [], I = [], D = [];
+    let s = 0;
+    /* Внутри геозон ищет обычный расчёт; разворот за краем геозоны — тоже часть той же работы */
+    const known = new Uint8Array(n);
+    for (let i = 0, z = -1; i < n; i++) if (small.some(f => has(f, p.lat[i], p.lon[i]))) { if (z >= 0 && p.t[i] - p.t[z] <= Math.max(o.turnSec, 60)) known.fill(1, z, i); known[i] = 1; z = i; }
+    for (let i = 0; i + 1 < n; i++) {
+      const dt = p.t[i + 1] - p.t[i], x1 = P.x(p.lon[i]), y1 = P.y(p.lat[i]), x2 = P.x(p.lon[i + 1]), y2 = P.y(p.lat[i + 1]), L = Math.hypot(x2 - x1, y2 - y1);
+      s += L;
+      if (dt <= 0 || dt > o.maxGapSec || L < 0.5 || L / dt * 3.6 > vmax || (p.on && !p.on[i]) || (!o.lowSpeed && !(p.s[i] > 0 && p.s[i + 1] > 0))) continue;
+      if (known[i] || known[i + 1]) continue;
+      const last = S.length ? S[S.length - 1] : -Infinity, day = root.HA.dayStart(p.t[i], o.startMin || 0);
+      for (let q = Math.max(s - L, last + STEP); q <= s; q += STEP) { const k = 1 - (s - q) / L; X.push(x1 + (x2 - x1) * k); Y.push(y1 + (y2 - y1) * k); HX.push((x2 - x1) / L); HY.push((y2 - y1) / L); S.push(q); I.push(i); D.push(day); }
+    }
+    const N = X.length; if (N < 50) return [];
+    const near = hash(X, Y), up = Int32Array.from({ length: N }, (_, i) => i);
+    const find = i => { while (up[i] !== i) { up[i] = up[up[i]]; i = up[i]; } return i; };
+    const side = [new Float32Array(N).fill(NaN), new Float32Array(N).fill(NaN)], par = new Uint8Array(N);
+    const parallel = (i, j, fn) => {
+      if (Math.abs(S[i] - S[j]) < 80 || Math.abs(HX[i] * HX[j] + HY[i] * HY[j]) < 0.966) return;
+      const dx = X[j] - X[i], dy = Y[j] - Y[i];
+      if (Math.abs(dx * HX[i] + dy * HY[i]) <= STEP * 0.6) fn(dx * HY[i] - dy * HX[i]);
+    };
+    for (let i = 0; i < N; i++) {
+      const b = [SIDE, SIDE], at = [-1, -1], bd = [SIDE, SIDE];
+      near(i, 1, j => parallel(i, j, v => { const a = Math.abs(v), k = v > 0 ? 1 : 0; if (a < 1.5) return; if (a < b[k]) { b[k] = a; at[k] = j; } if (a < bd[k] && D[i] === D[j]) { bd[k] = a; side[k][i] = a; } }));
+      for (const j of at) if (j >= 0) { par[i] = 1; up[find(i)] = find(j); }
+    }
+    for (let i = 1; i < N; i++) if (par[i] && par[i - 1] && S[i] - S[i - 1] < STEP * 1.5) up[find(i)] = find(i - 1);
+    const run = new Float32Array(N);                       // длина прямого хода, в который входит точка
+    for (let i = 0, a = 0; i < N; i++) if (i === N - 1 || S[i + 1] - S[i] > STEP * 1.5 || HX[i] * HX[i + 1] + HY[i] * HY[i + 1] < 0.9) { run.fill(S[i] - S[a] + STEP, a, i + 1); a = i + 1; }
+    const groups = new Map();
+    for (let i = 0; i < N; i++) if (par[i]) { const r = find(i); groups.has(r) ? groups.get(r).push(i) : groups.set(r, [i]); }
+
+    const out = [];
+    for (const g of groups.values()) {
+      if (g.length * STEP < 500 || median(g.map(i => run[i])) < 60) continue;
+      const gap = median(g.flatMap(i => [side[0][i], side[1][i]]).filter(v => v === v));
+      if (!gap || g.length * STEP * gap < 3000) continue;
+      /* Поле, а не дорога: вокруг точки занята широкая полоса, и проходы заполняют её без больших пустот */
+      const reach = Math.max(60, 2.3 * gap), rad = Math.ceil(reach / CELL), mine = new Set(g), wide = [], fill = [], every = Math.max(1, Math.floor(g.length / 400));
+      for (let q = 0; q < g.length; q += every) {
+        const i = g[q], slots = new Set([0]); let lo = 0, hi = 0;
+        near(i, rad, j => mine.has(j) && parallel(i, j, v => { if (Math.abs(v) > reach) return; lo = Math.min(lo, v); hi = Math.max(hi, v); slots.add(Math.round(v / gap)); }));
+        wide.push(hi - lo); fill.push(slots.size / (Math.round(hi / gap) - Math.round(lo / gap) + 1) * (slots.size >= 3 ? 1 : 0));
+      }
+      if (median(wide) < Math.max(20, 1.8 * gap) || median(fill) < 0.6) continue;
+      const ll = g.map(i => [P.lat(Y[i]), P.lon(X[i])]), f = contour(ll, gap); if (!f || f.area < 3000) continue;
+      const m = 200 / 111000, keep = { t: [], lat: [], lon: [], s: [], on: p.on ? [] : null }, i0 = Math.max(0, I[g[0]] - 20), i1 = Math.min(n - 1, I[g[g.length - 1]] + 20);
+      for (let i = i0; i <= i1; i++) if (p.lat[i] > f.llbox[0] - m && p.lat[i] < f.llbox[2] + m && p.lon[i] > f.llbox[1] - 1.5 * m && p.lon[i] < f.llbox[3] + 1.5 * m) { for (const k of ['t', 'lat', 'lon', 's']) keep[k].push(p[k][i]); if (p.on) keep.on.push(p.on[i]); }
+      out.push({ ll, gap, field: f, pts: keep });
+    }
+    return out;
+  }
+
+  function simplify(p, tol) {
+    if (p.length < 3) return p;
+    const a = p[0], b = p[p.length - 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; let m = 0, k = 0;
+    for (let i = 1; i < p.length - 1; i++) { const d = Math.abs((p[i][0] - a[0]) * (b[1] - a[1]) - (p[i][1] - a[1]) * (b[0] - a[0])) / L; if (d > m) { m = d; k = i; } }
+    return m <= tol ? [a, b] : [...simplify(p.slice(0, k + 1), tol).slice(0, -1), ...simplify(p.slice(k), tol)];
+  }
+
+  /* Предполагаемый контур: поперёк проходов идём полосами и берём их крайние точки */
+  function contour(ll, gap) {
+    let la = 0, lo = 0; for (const q of ll) { la += q[0]; lo += q[1]; }
+    const P = root.HA.projection(la / ll.length, lo / ll.length), xy = ll.map(q => [P.x(q[1]), P.y(q[0])]);
+    let c = 0, s = 0;
+    for (let i = 1; i < xy.length; i++) { const dx = xy[i][0] - xy[i - 1][0], dy = xy[i][1] - xy[i - 1][1], L = dx * dx + dy * dy; if (L > 1 && L < 400) { c += (dx * dx - dy * dy) / L; s += 2 * dx * dy / L; } }
+    const a = Math.atan2(s, c) / 2, ux = Math.cos(a), uy = Math.sin(a), bin = Math.max(gap, 8);
+    const U = xy.map(q => q[0] * ux + q[1] * uy), V = xy.map(q => q[0] * uy - q[1] * ux);
+    let v0 = Infinity, v1 = -Infinity; for (const v of V) { if (v < v0) v0 = v; if (v > v1) v1 = v; }
+    const n = Math.max(1, Math.round((v1 - v0) / bin)), w = (v1 - v0) / n || bin, lo_ = new Array(n + 1).fill(Infinity), hi_ = new Array(n + 1).fill(-Infinity);
+    V.forEach((v, i) => { const k = Math.round((v - v0) / w); lo_[k] = Math.min(lo_[k], U[i]); hi_[k] = Math.max(hi_[k], U[i]); });
+    const rows = []; for (let k = 0; k <= n; k++) if (lo_[k] < hi_[k]) rows.push([v0 + k * w, lo_[k], hi_[k]]);
+    if (rows.length < 2) return null;
+    const mid = (k, c_) => { const z = [rows[Math.max(0, k - 1)][c_], rows[k][c_], rows[Math.min(rows.length - 1, k + 1)][c_]].sort((x, y) => x - y); return z[1]; };
+    const A = [], B = [], e = STEP / 2;
+    rows.forEach((r, k) => { A.push([r[0], mid(k, 1) - e]); B.push([r[0], mid(k, 2) + e]); });
+    for (const z of [A, B]) { z.unshift([z[0][0] - gap / 2, z[0][1]]); z.push([z[z.length - 1][0] + gap / 2, z[z.length - 1][1]]); }
+    const poly = [...simplify(A, 3), ...simplify(B, 3).reverse()].map(([v, u]) => [u * ux + v * uy, u * uy - v * ux]);
+    return root.HA.makeField({ id: 0, rid: 0, name: '', type: 2, points: poly.map(q => ({ lat: P.lat(q[1]), lon: P.lon(q[0]) })) });
+  }
+
+  /* Доля площади a, лежащая в b */
+  function share(a, b) {
+    if (a.llbox[2] < b.llbox[0] || b.llbox[2] < a.llbox[0] || a.llbox[3] < b.llbox[1] || b.llbox[3] < a.llbox[1]) return 0;
+    let n = 0, k = 0; const Q = 24, [x0, y0, x1, y1] = a.box;
+    for (let i = 0; i < Q; i++) for (let j = 0; j < Q; j++) { const x = x0 + (i + .5) / Q * (x1 - x0), y = y0 + (j + .5) / Q * (y1 - y0); if (root.HA.inside(a.poly, x, y)) { n++; if (has(b, a.proj.lat(y), a.proj.lon(x))) k++; } }
+    return n ? k / n : 0;
+  }
+  const overlap = (a, b) => Math.max(share(a, b), share(b, a));
+  /* Соседние куски одного поля: полоса рядом с a продолжается в b */
+  function touches(a, b) {
+    const f = b.field, L = Math.min(Math.sqrt(a.field.area), Math.sqrt(f.area)), P = a.field.proj, d = 1.6 * Math.max(a.gap, b.gap || 0); let k = 0;
+    for (let i = 1; i < a.ll.length; i++) {
+      const x = P.x(a.ll[i][1]), y = P.y(a.ll[i][0]), dx = x - P.x(a.ll[i - 1][1]), dy = y - P.y(a.ll[i - 1][0]), q = Math.hypot(dx, dy); if (q < 1 || q > 20) continue;
+      for (const z of [d, -d]) if (has(f, P.lat(y - dx / q * z), P.lon(x + dy / q * z)) && !has(a.field, P.lat(y - dx / q * z), P.lon(x + dy / q * z))) { k++; break; }
+    }
+    return k * STEP > 0.4 * L;
+  }
+  /* Точки проходов из уже посчитанной работы */
+  function lines(w, f) {
+    const ll = []; let rest = 0;
+    for (let k = 0; k < w.seg.length; k += 4) {
+      const [x1, y1, x2, y2] = w.seg.subarray(k, k + 4), L = Math.hypot(x2 - x1, y2 - y1); if (!w.join[k / 4]) rest = 0;
+      for (; rest <= L; rest += STEP) { const x = x1 + (x2 - x1) * rest / L, y = y1 + (y2 - y1) * rest / L; if (root.HA.inside(f.poly, x, y)) ll.push([f.proj.lat(y), f.proj.lon(x)]); }
+      rest -= L;
+    }
+    return ll;
+  }
+  const same = (a, b) => overlap(a.field, b.field) > 0.3 || touches(a, b);
+  function join(a, b) { const ll = a.ll.concat(b.ll), gap = a.ll.length >= b.ll.length ? a.gap : b.gap; return { ll, gap, field: contour(ll, gap) || a.field, parts: [...(a.parts || [a]), ...(b.parts || [b])] }; }
+  function group(list) {
+    const out = [];
+    for (let p of list) { p = Object.assign({ parts: [p] }, p); for (let k = 0; k < out.length; k++) if (same(p, out[k]) || same(out[k], p)) { p = join(out[k], p); out.splice(k, 1); k = -1; } out.push(p); }
+    return out;
+  }
+
+  root.HA = Object.assign(root.HA || {}, { auto: { lines, patches, contour, group, join, same, share, overlap } });
 })(typeof globalThis !== 'undefined' ? globalThis : window);
 
 ;
@@ -1053,8 +1194,8 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
     return {
       format: FORMAT, version: VERSION, host: db.host, saved: Date.now(), opt: db.opt,
       units: [...db.units].map(([id, u]) => ({ id, name: u.name, manual: u.manual || null, at: u.at || 0 })),
-      fields: [...db.fields].filter(([k]) => used.has(k)).map(([key, f]) => ({ key, id: f.id, name: f.name, ll: f.ll })),
-      works: [...db.works.values()].map(w => ({ u: w.u, fk: w.fk, fid: w.fid, day: w.day, t0: w.t0, t1: w.t1, dur: w.dur, dist: w.dist, max: w.max, width: w.width, offset: w.offset, mw: w.mw, mo: w.mo, aw: w.aw, ao: w.ao, tr: w.tr || null, off: w.off ? 1 : 0, res: w.res, gapHa: w.gapHa, at: w.at, seg: packSeg(w) })),
+      fields: [...db.fields].filter(([k, f]) => used.has(k) || f.auto).map(([key, f]) => ({ key, id: f.id, name: f.name, ll: f.ll, auto: f.auto })),
+      works: [...db.works.values()].map(w => ({ u: w.u, fk: w.fk, fid: w.fid, day: w.day, t0: w.t0, t1: w.t1, dur: w.dur, dist: w.dist, max: w.max, width: w.width, offset: w.offset, mw: w.mw, mo: w.mo, aw: w.aw, ao: w.ao, ew: w.ew, tr: w.tr || null, off: w.off ? 1 : 0, res: w.res, gapHa: w.gapHa, at: w.at, seg: packSeg(w) })),
       dead: [...db.dead]
     };
   }
@@ -1068,10 +1209,11 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
       const m = root.HA.makeField({ id: 0, rid: 0, name: String(f.name), type: 2, points: f.ll.map(p => ({ lat: num(p[0], 'lat'), lon: num(p[1], 'lon') })) });
       if (!m) throw new Error('field');
       m.id = String(f.id); m.key = String(f.key); db.fields.set(m.key, m);
+      if (f.auto) m.auto = { n: num(f.auto.n, 'auto'), gap: num(f.auto.gap, 'auto'), at: num(f.auto.at, 'auto'), off: !!f.auto.off };
     }
     for (const w of j.works) {
       if (!db.fields.has(w.fk) || !db.units.has(w.u)) throw new Error('link');
-      const x = { u: w.u, fk: w.fk, fid: String(w.fid), tr: w.tr ? String(w.tr) : null, off: !!w.off, res: null, width: opt(w.width), offset: opt(w.offset) || 0, mw: opt(w.mw), mo: opt(w.mo), aw: opt(w.aw), ao: opt(w.ao), gapHa: opt(w.gapHa) };
+      const x = { u: w.u, fk: w.fk, fid: String(w.fid), tr: w.tr ? String(w.tr) : null, off: !!w.off, res: null, width: opt(w.width), offset: opt(w.offset) || 0, mw: opt(w.mw), mo: opt(w.mo), aw: opt(w.aw), ao: opt(w.ao), ew: opt(w.ew), gapHa: opt(w.gapHa) };
       for (const k of ['day', 't0', 't1', 'dur', 'dist', 'max', 'at']) x[k] = num(w[k], k);
       if (w.res && x.width) x.res = { covered: num(w.res.covered, 'res'), overlap: num(w.res.overlap, 'res'), gap: num(w.res.gap, 'res'), rest: num(w.res.rest, 'res') };
       Object.assign(x, unpackSeg(w.seg));
@@ -1084,8 +1226,31 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
   const put = (db, w) => { db.works.set(id(w), w); return w; };
   function byPair(db) { const m = new Map(); for (const w of db.works.values()) { const k = w.u + '|' + w.fid; m.has(k) ? m.get(k).push(w) : m.set(k, [w]); } return m; }
 
+  /* Переносит работы участка from на участок to с пересчётом координат */
+  function rehome(db, from, to) {
+    for (const w of [...db.works.values()]) if (w.fk === from.key) {
+      db.works.delete(id(w));
+      const s = new Float64Array(w.seg.length);
+      for (let k = 0; k < s.length; k += 2) { s[k] = to.proj.x(from.proj.lon(w.seg[k])); s[k + 1] = to.proj.y(from.proj.lat(w.seg[k + 1])); }
+      Object.assign(w, { seg: s, fk: to.key, fid: to.id, res: null }); put(db, w);
+    }
+    db.fields.delete(from.key); db.fields.set(to.key, to);
+  }
+  /* «Не поле»: участок помнится, чтобы не предлагать его снова, а работы убираются */
+  function reject(db, f, at) { f.auto.off = true; f.auto.at = at; for (const [k, w] of [...db.works]) if (w.fid === f.id) { db.works.delete(k); db.dead.set(k, at); } }
+  /* Один и тот же участок, найденный на разных компьютерах, сводится к одному */
+  function matchAuto(db, other) {
+    for (const f of [...other.fields.values()]) if (f.auto) {
+      const e = [...db.fields.values()].find(x => x.auto && (x.id === f.id || root.HA.auto.overlap(x, f) > 0.5)); if (!e) continue;
+      const late = e.auto.at >= f.auto.at ? e : f, auto = Object.assign({}, late.auto), name = late.name;
+      if (e.key !== f.key) { if ((e.id === f.id ? f.auto.at > e.auto.at : f.area > e.area)) rehome(db, e, f); else rehome(other, f, e); }
+      const win = db.fields.get(e.key) || f; win.auto = auto; win.name = name;
+    }
+  }
+
   /* Добавляет other в db. При совпадении машины, поля и времени остаётся более поздняя запись. */
   function merge(db, other) {
+    matchAuto(db, other);
     const n = { added: 0, updated: 0, same: 0 }, idx = byPair(db);
     for (const [k, at] of other.dead) { const w = db.works.get(k); if (w && w.at < at) db.works.delete(k); if (!(db.dead.get(k) >= at)) db.dead.set(k, at); }
     for (const [k, w] of other.works) {
@@ -1096,6 +1261,7 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
       put(db, w); hit.length ? n.updated++ : n.added++;
     }
     for (const [k, f] of other.fields) if (!db.fields.has(k)) db.fields.set(k, f);
+    for (const f of db.fields.values()) if (f.auto && f.auto.off) for (const [k, w] of [...db.works]) if (w.fid === f.id) db.works.delete(k);
     for (const [k, u] of other.units) { const e = db.units.get(k); if (!e || (e.at || 0) < u.at) db.units.set(k, Object.assign({}, e, u)); }
     if (other.opt && (!db.opt || (db.opt.at || 0) < (other.opt.at || 0))) db.opt = other.opt;
     return n;
@@ -1137,7 +1303,7 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
   });
   const load = host => idb('readonly', s => s.get(host)), save = (host, rec) => idb('readwrite', s => s.put(rec, host));
 
-  root.HA = Object.assign(root.HA || {}, { db: { empty, fieldKey, pack, unpack, merge, replace, put, toBlob, fromBlob, load, save } });
+  root.HA = Object.assign(root.HA || {}, { db: { empty, fieldKey, pack, unpack, merge, replace, rehome, reject, put, toBlob, fromBlob, load, save } });
 })(typeof globalThis !== 'undefined' ? globalThis : window);
 
 ;
@@ -1209,6 +1375,8 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
     dbLoaded: ['База загружена', 'Baza açıldı'], dbNew: ['новых', 'yeni'], dbUpd: ['обновлено', 'yenilənib'], dbSame: ['без изменений', 'dəyişməyib'], dbBad: ['Это не файл базы «Гектары» или он повреждён. Ничего не изменено.', 'Bu, «Hektarlar» baza faylı deyil və ya zədələnib. Heç nə dəyişmədi.'], dbNewer: ['Файл сохранён более новой версией приложения. Обновите приложение.', 'Fayl tətbiqin daha yeni versiyasında saxlanılıb. Tətbiqi yeniləyin.'],
     dbOther: ['Эта база от другого сервера:', 'Bu baza başqa serverdəndir:'], dbAdd: ['Всё равно добавить', 'Yenə də əlavə et'], dbNoStore: ['Браузер не сохраняет базу. Скачивайте файл перед закрытием.', 'Brauzer bazanı saxlamır. Bağlamazdan əvvəl faylı yükləyin.'], oldShape: ['прежний контур', 'əvvəlki kontur'],
     noSave: ['Здесь файл сохранить не удалось.', 'Burada faylı saxlamaq mümkün olmadı.'],
+    byTrack: ['по треку', 'trek üzrə'], plot: ['Участок', 'Sahə'], inclAuto: ['В том числе без геозон, предположительно', 'O cümlədən geozonasız, təxmini'], guess: ['захват по треку ≈', 'trek üzrə en ≈'], m: ['м', 'm'], name: ['Название', 'Ad'], notField: ['Не поле', 'Sahə deyil'],
+    guessH: ['Захват взят по расстоянию между проходами, уточните его.', 'En keçidlər arasındakı məsafədən götürülüb, dəqiqləşdirin.'], autoH: ['Геозоны нет, контур построен по треку.', 'Geozona yoxdur, kontur trek üzrə qurulub.'], sAuto: ['Искать работу вне геозон по треку', 'Geozonadan kənar işi trek üzrə axtar'], sAutoH: ['Участки, где линии трека идут рядом', 'Trek xətlərinin yan-yana getdiyi yerlər'], unhide: ['Вернуть отклонённые участки', 'Rədd edilmiş sahələri qaytar'],
     save: ['Сохранить', 'Yadda saxla'], cancel: ['Отмена', 'Ləğv et'], recalc: ['Настройки изменены, нажмите «Посчитать».', 'Parametrlər dəyişdi, «Hesabla» düyməsini basın.'],
     login: ['Подсчёт обработанных гектаров по геозонам Wialon', 'Wialon geozonaları üzrə işlənmiş hektarların hesablanması'], server: ['Адрес сервера Wialon', 'Wialon serverinin ünvanı'], token: ['Токен (если есть)', 'Token (varsa)'], enter: ['Войти', 'Daxil ol'], viaW: ['Войти через Wialon', 'Wialon ilə daxil ol'], demo: ['Демо', 'Demo'], demoB: ['Демо-данные: поля и техника вымышлены', 'Demo məlumat: sahələr və texnika uydurmadır'],
     loading: ['Загружаю технику и геозоны…', 'Texnika və geozonalar yüklənir…'], noZones: ['Нет доступных геозон-полигонов.', 'Əlçatan poliqon geozona yoxdur.'], failU: ['Не загружены данные', 'Məlumat yüklənmədi'], noSens: ['Датчик работы не найден, посчитано по движению', 'İş sensoru tapılmadı, hərəkətə görə hesablandı'],
@@ -1343,14 +1511,15 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
     const F = [
       { name: 'Поле 1 · канал', x: 0, y: 0, w: 620, h: 1050, a: 0.12 }, { name: 'Поле 2', x: 700, y: 60, w: 540, h: 900, a: 0.12 },
       { name: 'Поле 3 · дальнее', x: 1330, y: 130, w: 480, h: 980, a: 0.12 }, { name: 'Поле 4', x: 120, y: -900, w: 700, h: 760, a: 0.05 },
-      { name: 'Поле 5 · сад', x: 920, y: -840, w: 420, h: 700, a: 0.05 }
+      { name: 'Поле 5 · сад', x: 920, y: -840, w: 420, h: 700, a: 0.05 },
+      { name: '', x: 1500, y: -760, w: 470, h: 640, a: 0.3, free: true }      // без геозоны: находится по треку
     ];
-    const zones = F.map((f, i) => ({ rid: 1, resource: 'Демо', id: i + 1, name: f.name, type: 2,
+    const zones = F.filter(f => !f.free).map((f, i) => ({ rid: 1, resource: 'Демо', id: i + 1, name: f.name, type: 2,
       points: [[0, 0], [f.w, -20], [f.w + 15, f.h], [30, f.h - 30]].map(([x, y]) => { const q = rot(x, y, f.a); return { lat: P.lat(q[1] + f.y), lon: P.lon(q[0] + f.x), r: 0 }; }) }));
     const units = [{ id: 11, name: 'Трактор 01', width: 12, offset: 0, sensors: [] }, { id: 12, name: 'Трактор 02', width: 9, offset: 0, sensors: [] }, { id: 13, name: 'Опрыскиватель 03', width: null, offset: 0, sensors: [] }];
     const now = new Date(), day0 = d => new Date(now.getFullYear(), now.getMonth(), now.getDate() - d, 7, 30).getTime() / 1000;
     /* день назад, объект, поле, шаг между проходами, доля поля от/до, скорость м/с, пропущенный проход */
-    const plan = [[4, 11, 0, 11.6, 0, 0.55, 2.6, 12], [3, 11, 0, 11.6, 0.55, 1, 2.6, -1], [3, 12, 1, 8.4, 0, 1, 2.4, 20], [2, 12, 2, 9.6, 0, 0.7, 2.5, -1], [2, 11, 3, 11.7, 0, 1, 2.7, 31], [1, 13, 3, 24, 0, 1, 3.6, -1], [1, 12, 4, 8.7, 0, 0.8, 2.3, 9]];
+    const plan = [[4, 11, 0, 11.6, 0, 0.55, 2.6, 12], [3, 11, 0, 11.6, 0.55, 1, 2.6, -1], [3, 12, 1, 8.4, 0, 1, 2.4, 20], [2, 12, 2, 9.6, 0, 0.7, 2.5, -1], [2, 11, 3, 11.7, 0, 1, 2.7, 31], [1, 13, 3, 24, 0, 1, 3.6, -1], [1, 12, 4, 8.7, 0, 0.8, 2.3, 9], [4, 13, 5, 23.6, 0, 1, 3.4, -1]];
     const tracks = {};
     for (const [d, u, fi, step, a, b, v, skip] of plan) {
       const f = F[fi], p = tracks[u] = tracks[u] || []; let t = Math.round(day0(d)), px = null, py;
@@ -1392,8 +1561,9 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
   const dt = (ts, o) => new Date(ts * 1000).toLocaleString(HA.locale(), o || { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const day = ts => dt(ts, { day: '2-digit', month: '2-digit', year: 'numeric' });
   const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const fname = f => f.name + (f.auto ? ' · ' + t('byTrack') : '');
   const pause = () => new Promise(r => setTimeout(r));
-  const OPT = Object.assign({}, HA.DEFAULTS, { sensor: '', gapHa: 1 }, store.get('opt', {}));
+  const OPT = Object.assign({}, HA.DEFAULTS, { sensor: '', gapHa: 1, auto: true }, store.get('opt', {}));
 
   let api, map, layers, S, B, unsaved = 0, saveTimer = 0, viewNo = 0;   // B — база работ, unsaved — изменения, которых нет в файле
   const fresh = () => ({ fields: [], units: [], pickU: new Set(), pickF: new Set(), works: [], total: new Map(), group: 'field', sel: null, open: new Set(), period: 'week', from: '', to: '', busy: false, ran: false, unions: new Map() });
@@ -1461,6 +1631,7 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
     const has = new Map(S.units.map(u => [u.id, u]));
     for (const u of S.units) { const e = B.units.get(u.id); if (e) { e.name = u.name; u.manual = e.manual; } else B.units.set(u.id, { name: u.name, manual: null, at: 0 }); }
     for (const [id, e] of B.units) if (!has.has(id)) S.units.push({ id, name: e.name, manual: e.manual, width: null, offset: 0, sensors: [] });
+    S.fields = S.fields.filter(f => !f.auto || B.fields.get(f.key) === f);
     const ids = new Set(S.fields.filter(f => f.live).map(f => f.id));
     for (const f of B.fields.values()) if (!S.fields.includes(f)) { if (ids.has(f.id) && !f.old) { f.old = true; f.name += ' (' + t('oldShape') + ')'; } S.fields.push(f); }
   }
@@ -1572,11 +1743,11 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
   function drop(kind) {
     const box = h('div', { cls: 'drop' }), pop = h('div', { cls: 'pop', hidden: true }), set = () => kind === 'U' ? S.pickU : S.pickF;
     const fill = s => {
-      const all = kind === 'U' ? S.units : S.fields.filter(i => !i.old), f = all.filter(i => i.name.toLowerCase().includes(s.toLowerCase()));
+      const all = kind === 'U' ? S.units : S.fields.filter(i => !i.old && !(i.auto && i.auto.off)), f = all.filter(i => i.name.toLowerCase().includes(s.toLowerCase()));
       const list = h('div', { cls: 'list' }, f.slice(0, 400).map(i => {
         const cb = h('input', { type: 'checkbox', checked: set().has(i.id), onchange: () => { cb.checked ? set().add(i.id) : set().delete(i.id); head(); view(); } });
         const inp = (k, name) => h('input', { type: 'number', step: '0.1', min: k === 'width' ? 0 : null, 'aria-label': i.name + ': ' + t(name), value: (i.manual && i.manual[k]) ?? i[k] ?? '', onchange: e => setWidth(i, k, e.target.value) });
-        return h('label', { cls: 'row' }, cb, h('span', {}, i.name), kind === 'U' ? h('span', { cls: 'w' }, inp('width', 'width'), inp('offset', 'shift')) : h('span', { cls: 'w' }, ha(i.area) + ' ' + t('ha')));
+        return h('label', { cls: 'row' }, cb, h('span', {}, kind === 'U' ? i.name : fname(i)), kind === 'U' ? h('span', { cls: 'w' }, inp('width', 'width'), inp('offset', 'shift')) : h('span', { cls: 'w' }, ha(i.area) + ' ' + t('ha')));
       }));
       return [kind === 'U' && h('div', { cls: 'cap' }, h('span'), h('span', {}, t('width') + ' · ' + t('shift'))), list];
     };
@@ -1612,7 +1783,7 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
       w.tr = tr && tr.name; w.aw = (tr && tr.width) || w.unit.width; w.ao = tr ? tr.offset : w.unit.offset;
       w.mw = w.mw || m.width || null; w.mo = w.mo ?? m.offset ?? null;
     }
-    w.width = w.mw || w.aw || (bind ? null : w.unit.width) || null;
+    w.width = w.mw || w.aw || w.ew || (bind ? null : w.unit.width) || null;
     w.offset = w.mo ?? w.ao ?? 0;
     if (w.width) w.offset = Math.max(-w.width / 2, Math.min(w.width / 2, w.offset));
   }
@@ -1622,10 +1793,10 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
     const [y0, m0, d0] = S.from.split('-').map(Number), [y1, m1, d1] = S.to.split('-').map(Number);
     if (!y0 || !y1 || S.from > S.to) return note(t('bad'));
     const from = new Date(y0, m0 - 1, d0, 0, OPT.startMin).getTime() / 1000, to = Math.min(new Date(y1, m1 - 1, d1 + 1, 0, OPT.startMin).getTime() / 1000, Math.ceil(Date.now() / 1000));
-    const units = S.units.filter(u => u.live && (!S.pickU.size || S.pickU.has(u.id))), fields = S.fields.filter(f => f.live && (!S.pickF.size || S.pickF.has(f.id)));
+    const units = S.units.filter(u => u.live && (!S.pickU.size || S.pickU.has(u.id))), fields = S.fields.filter(f => S.pickF.size ? S.pickF.has(f.id) && (f.live || f.auto) : f.live), search = OPT.auto && !S.pickF.size;
     S.busy = true; S.stop = false; viewNo++;
     note(''); head(); progress(0.02);
-    const failed = [], noSensor = [], chunks = [], fids = new Set(fields.map(f => f.id));
+    const failed = [], noSensor = [], chunks = [], fids = new Set(fields.map(f => f.id)), done = [];
     for (let a = from; a < to;) { let b = a; for (let k = 0; k < 5 && b < to; k++) b = HA.nextDay(b); chunks.push([a, Math.min(b, to)]); a = b; }
     const steps = units.length * chunks.length || 1;
     let k = 0, any = false;
@@ -1633,23 +1804,29 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
       if (S.stop) break;
       try {
         let bind = null, full = true;
-        const found = [], hours = new Set();
+        const found = [], list = [], hours = new Set();
         if (OPT.sensor && !u.sensors.some(s => s.name.trim().toLowerCase() === OPT.sensor.trim().toLowerCase())) noSensor.push(u.name);
         for (const [a, b] of chunks) {
           if (S.stop) { full = false; break; }
           const p = await api.points(u, a, b, OPT.sensor);
           for (const x of p.t) hours.add(Math.floor(x / HOUR));
-          for (const f of fields) for (const w of HA.detect(p, f, OPT)) {
+          for (const f of fields) for (const w of HA.detect(p, f, f.auto ? Object.assign({}, OPT, { minRun: 20 }) : OPT)) {
             bind = bind || await api.bindings(u.id, from, to);
-            delete w.fieldId; found.push(Object.assign(w, { u: u.id, fid: f.id, fk: f.key, off: false, mw: null, mo: null, res: null, gapHa: null }));
+            found.push(record(w, u, f, f.auto && f.auto.gap));
           }
+          if (search) for (const x of HA.auto.patches(p, fields, OPT)) list.push(Object.assign(x, { u }));
           progress(++k / steps * 0.8); await pause();
         }
         if (!full) break;                             // прерванный расчёт машины в базу не попадает
-        const n = B.works.size, put = HA.db.replace(B, u.id, fids, from, to, hours, found, Date.now());
-        for (const w of put) { w.unit = u; w.field = B.fields.get(w.fk); applyWidth(w, bind); }
-        any = any || put.length > 0 || B.works.size !== n;
+        if (list.length && !bind) bind = await api.bindings(u.id, from, to);
+        done.push({ u, found, hours, bind, list });
       } catch (e) { failed.push(u.name + ' (' + e.message + ')'); }
+    }
+    if (search) { any = findPlots(done); adopt(); for (const f of B.fields.values()) if (f.auto) fids.add(f.id); }
+    for (const { u, found, hours, bind } of done) {
+      const n = B.works.size, put = HA.db.replace(B, u.id, fids, from, to, hours, found, Date.now());
+      for (const w of put) { w.unit = u; w.field = B.fields.get(w.fk); applyWidth(w, bind); }
+      any = any || put.length > 0 || B.works.size !== n;
     }
     S.busy = false;
     await view(true); S.ran = true; draw();
@@ -1657,6 +1834,34 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
     const msg = [failed.length && t('failU') + ': ' + failed.join(', '), noSensor.length && t('noSens') + ': ' + noSensor.join(', ')].filter(Boolean).join('. ');
     note(msg, !failed.length);
     head();
+  }
+
+  function record(w, u, f, gap) { delete w.fieldId; return Object.assign(w, { u: u.id, fid: f.id, fk: f.key, off: false, mw: null, mo: null, ew: gap ? Math.round(gap * 10) / 10 : null, res: null, gapHa: null }); }
+  /* Участки без геозон: сводит находки всех машин, сверяет с уже известными и считает работы на них */
+  function findPlots(done) {
+    let any = false;
+    for (const g of HA.auto.group(done.flatMap(d => d.list))) {
+      const known = [...B.fields.values()].filter(f => f.auto && HA.auto.same(g, { field: f, ll: [], gap: g.gap }));
+      if (known.some(f => f.auto.off && HA.auto.overlap(g.field, f) > 0.5)) continue;
+      const on = known.filter(f => !f.auto.off), now = Date.now();
+      let f = on.find(x => HA.auto.share(g.field, x) > 0.95);
+      if (!f) {
+        const old = [...B.works.values()].filter(w => on.some(x => x.key === w.fk)).flatMap(w => HA.auto.lines(w, B.fields.get(w.fk)));
+        f = (old.length && HA.auto.contour(g.ll.concat(old), g.gap)) || g.field;
+        const n = on[0] ? on[0].auto.n : 1 + Math.max(0, ...[...B.fields.values()].map(x => x.auto ? x.auto.n : 0));
+        f.id = on[0] ? on[0].id : 'auto_' + f.proj.lat(0).toFixed(5) + '_' + f.proj.lon(0).toFixed(5);
+        f.name = on[0] ? on[0].name : t('plot') + ' ' + n; f.auto = { n, gap: g.gap, at: now, off: false }; f.key = HA.db.fieldKey(f);
+        on.forEach(x => HA.db.rehome(B, x, f)); B.fields.set(f.key, f); any = true;
+      }
+      for (const d of done) {
+        const mine = g.parts.filter(x => x.u === d.u); if (!mine.length) continue;
+        const p = { t: [], lat: [], lon: [], s: [], on: mine[0].pts.on ? [] : null }, seen = new Set();
+        const idx = mine.flatMap((x, a) => x.pts.t.map((v, b) => [v, a, b])).sort((a, b) => a[0] - b[0]);
+        for (const [v, a, b] of idx) if (!seen.has(v)) { seen.add(v); for (const k of Object.keys(p)) if (p[k]) p[k].push(mine[a].pts[k][b]); }
+        for (const w of HA.detect(p, f, Object.assign({}, OPT, { minRun: 0 }))) d.found.push(record(w, d.u, f, mine[0].gap));
+      }
+    }
+    return any;
   }
 
   const stat = c => ({ covered: c.covered, overlap: c.overlap, gap: c.gap, rest: c.rest });
@@ -1709,10 +1914,11 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
       list.replaceChildren(S.busy ? '' : h('div', { id: 'empty' }, h('b', {}, t(S.ran ? 'nothing' : 'start')), t(S.ran ? 'nothingSub' : 'startSub')));
       $('#card').hidden = true; paintFields(); return;
     }
-    const ws = live(), tot = [...S.total.values()].filter(Boolean), T = k => sum(tot, x => x[k]), missing = ws.filter(w => !w.width).length;
+    const ws = live(), tot = [...S.total.values()].filter(Boolean), T = k => sum(tot, x => x[k]), missing = ws.filter(w => !w.width).length, autoHa = sum([...S.total].filter(([f, r]) => f.auto && r), x => x[1].covered);
     const cell = (a, b, c) => h('div', {}, h('dt', {}, c && h('i', { cls: 'dot', style: 'background:' + c }), a), h('dd', {}, b));
     kpi.replaceChildren(h('div', { cls: 'sub' }, t('done')), h('div', { cls: 'big' }, ha(T('covered')) + ' ', h('small', {}, t('ha'))),
       h('div', { cls: 'sub' }, t('once') + '. ' + t('bypass') + ': ' + ha(workHa(ws)) + ' ' + t('ha')),
+      autoHa > 0 ? h('div', { cls: 'sub' }, t('inclAuto') + ': ' + ha(autoHa) + ' ' + t('ha')) : '',
       h('dl', {}, cell(t('overlap'), ha(T('overlap')), 'var(--over)'), cell(t('gap'), ha(T('gap')), 'var(--gap)'), cell(t('time'), nf(hours(ws), 1) + ' ' + t('h')), cell(t('perf'), nf(perf(ws), 1) + ' ' + t('hah'))),
       missing ? h('div', { cls: 'need', style: 'margin-top:8px' }, t('outW') + ': ' + missing) : '');
     tabs.replaceChildren(...[['field', 'byField'], ['unit', 'byUnit'], ['day', 'byDay'], ['work', 'works']].map(([g, n]) =>
@@ -1728,7 +1934,7 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
         const v = isF ? (tt ? tt.covered : 0) : workHa(on), noW = on.some(w => !w.width);
         out.push(h('button', { cls: 'item' + (isF && S.sel === k ? ' on' : ''), 'aria-expanded': String(open), onclick: () => {
           const now = isF ? !(open && S.sel === k) : !open; now ? S.open.add(id) : S.open.delete(id); if (isF) select(k); else draw();
-        } }, h('b', {}, (open ? '▾ ' : '▸ ') + (S.group === 'day' ? day(k) : k.name)), h('span', { cls: 'ha' }, ha(v) + ' ' + t('ha')),
+        } }, h('b', {}, (open ? '▾ ' : '▸ ') + (S.group === 'day' ? day(k) : isF ? fname(k) : k.name)), h('span', { cls: 'ha' }, ha(v) + ' ' + t('ha')),
           h('span', { cls: 'm' }, isF ? t('of') + ' ' + ha(k.area) + ' ' + t('ha') + (tt ? ' · ' + t('overlap').toLowerCase() + ' ' + ha(tt.overlap) : '') : nf(hours(on), 1) + ' ' + t('h') + ' · ' + nf(kms(on), 1) + ' ' + t('km')),
           h('span', { cls: 'm r' }, isF ? pct(v, k.area) : nf(perf(on), 1) + ' ' + t('hah')),
           noW && h('span', { cls: 'need' }, t('outW')), isF && tt && bar(tt, k)));
@@ -1740,12 +1946,14 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
   }
   const bar = (r, f) => h('span', { cls: 'bar' }, [[r.covered - r.overlap, '--ok'], [r.overlap, '--over'], [r.gap, '--gap']].map(([v, c]) => h('i', { style: `width:${v / f.area * 100}%;background:var(${c})` })));
 
+  const guessed = w => w.width && !w.mw && !w.aw && w.width === w.ew;
   function row(w, full) {
-    const g = S.group, title = g === 'field' ? w.unit.name : g === 'unit' ? w.field.name : w.field.name + ' · ' + w.unit.name;
+    const g = S.group, title = g === 'field' ? w.unit.name : g === 'unit' ? fname(w.field) : fname(w.field) + ' · ' + w.unit.name;
     const e = h('div', { cls: 'item' + (full ? '' : ' sub') + (S.sel === w ? ' on' : '') + (w.off ? ' off' : ''), tabindex: 0, role: 'button', onclick: () => select(w), onkeydown: ev => { if (ev.target === e && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); select(w); } } },
       h('b', {}, title), h('span', { cls: 'ha' }, w.res ? ha(w.res.covered) + ' ' + t('ha') : '—'),
       h('span', { cls: 'm' }, dt(w.t0) + ' – ' + dt(w.t1, { hour: '2-digit', minute: '2-digit' }) + ' · ' + nf(w.dur / HOUR, 1) + ' ' + t('h')),
       h('span', { cls: 'm r' }, w.off ? t('skipped') : w.res ? pct(w.res.covered, w.field.area) : ''));
+    if (guessed(w)) e.append(h('span', { cls: 'm' }, t('guess') + ' ' + nf(w.width, 1) + ' ' + t('m')));
     if (!w.width) e.append(h('label', { cls: 'need', onclick: ev => ev.stopPropagation() }, t('needW') + ', m'.replace('m', HA.locale() === 'az-AZ' ? 'm' : 'м'), h('input', { type: 'number', min: 0, step: '0.1', onchange: ev => setWidth(w.unit, 'width', ev.target.value) })));
     return e;
   }
@@ -1773,8 +1981,8 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
     for (const f of S.fields) {
       if ((S.pickF.size && !S.pickF.has(f.id)) || (!f.live && !has.has(f))) continue;
       const r = has.get(f), on = S.sel && (S.sel === f || S.sel.field === f);
-      const p = L.polygon(f.ll, { color: on ? '#fff' : r ? '#37d07c' : '#dfe8e0', weight: on ? 3 : 2, fillColor: '#1b7f46', fillOpacity: on || !r ? 0.04 : 0.15 + 0.45 * Math.min(1, r.covered / f.area) });
-      p.bindTooltip(h('span', {}, f.name + (r ? ' · ' + pct(r.covered, f.area) : '')), { permanent: S.fields.length <= 60, direction: 'center', className: 'lbl' });
+      const p = L.polygon(f.ll, { dashArray: f.auto ? '7 6' : null, color: on ? '#fff' : f.auto ? '#ffd24a' : r ? '#37d07c' : '#dfe8e0', weight: on ? 3 : 2, fillColor: '#1b7f46', fillOpacity: on || !r ? 0.04 : 0.15 + 0.45 * Math.min(1, r.covered / f.area) });
+      p.bindTooltip(h('span', {}, fname(f) + (r ? ' · ' + pct(r.covered, f.area) : '')), { permanent: S.fields.length <= 60, direction: 'center', className: 'lbl' });
       p.on('click', () => { if (has.has(f)) { S.open.add('field' + f.key); select(f); } });
       layers.f.addLayer(p);
     }
@@ -1817,13 +2025,15 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
     box.hidden = false;
     const D = sum(ws, w => w.dist), T = sum(ws, w => w.dur);
     box.replaceChildren(h('button', { cls: 'x', 'aria-label': t('close'), onclick: () => { S.sel = null; layers.o.clearLayers(); box.hidden = true; draw(); } }, '×'),
-      h('h2', {}, isW ? f.name + ' · ' + x.unit.name : f.name),
+      h('h2', {}, isW ? fname(f) + ' · ' + x.unit.name : fname(f)),
       h('div', { cls: 'sub', style: 'color:var(--mut)' }, isW ? dt(x.t0) + ' – ' + dt(x.t1) + (x.tr ? ' · ' + x.tr : '') : [...new Set(ws.map(w => w.unit.name))].join(', ')),
       h('dl', {}, c && cell(t('done'), ha(c.covered) + ' ' + u + ' · ' + pct(c.covered, f.area), 'var(--ok)'), c && cell(t('overlap'), ha(c.overlap) + ' ' + u, 'var(--over)'), c && cell(t('gap'), ha(c.gap) + ' ' + u, 'var(--gap)'), c && cell(t('rest'), ha(c.rest) + ' ' + u, 'var(--rest)'),
         cell(t('dist'), nf(D / 1000, 1) + ' ' + t('km')), cell(t('time'), nf(T / HOUR, 1) + ' ' + t('h')), cell(t('avg'), nf(T ? D / T * 3.6 : 0, 1) + ' ' + t('kmh')), c && cell(t('perf'), nf(perf(ws), 1) + ' ' + t('hah'))),
       isW ? h('div', { cls: 'act' }, h('label', {}, t('width') + ' ', h('input', { type: 'number', min: 0, step: '0.1', value: x.width || '', onchange: e => setWidth(x.unit, 'width', e.target.value) })),
         h('label', {}, t('shift') + ' ', h('input', { type: 'number', step: '0.1', value: x.offset || 0, onchange: e => setWidth(x.unit, 'offset', e.target.value) })),
-        h('button', { onclick: async () => { x.off = !x.off; x.at = Date.now(); touched(); await view(); if (S.sel) card(x, c, ws); } }, t(x.off ? 'back' : 'skip'))) : '');
+        h('button', { onclick: async () => { x.off = !x.off; x.at = Date.now(); touched(); await view(); if (S.sel) card(x, c, ws); } }, t(x.off ? 'back' : 'skip')), guessed(x) && h('span', { style: 'color:var(--mut)' }, t('guessH')))
+        : f.auto ? h('div', { cls: 'act' }, h('label', {}, t('name') + ' ', h('input', { value: f.name, maxlength: 60, onchange: e => { f.name = e.target.value.trim() || f.name; f.auto.at = Date.now(); touched(); draw(); card(x, c, ws); } })),
+          h('button', { onclick: () => { HA.db.reject(B, f, Date.now()); S.pickF.delete(f.id); touched(); view(); } }, t('notField')), h('span', { style: 'color:var(--mut)' }, t('autoH'))) : '');
   }
 
   /* ---------- настройки и Excel ---------- */
@@ -1832,15 +2042,17 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
     const F = {
       start: h('input', { type: 'time', value: hm }), run: h('select', {}, [80, 60, 40, 20].map(v => h('option', { value: v, selected: v === OPT.minRun }, v + '%'))),
       turn: h('input', { type: 'number', min: 0, max: 60, value: OPT.turnSec / 60 }), max: h('input', { type: 'number', min: 0, value: OPT.maxSpeed }), sens: h('input', { value: OPT.sensor }),
-      gap: h('input', { type: 'number', min: 0.01, step: '0.1', value: OPT.gapHa }), low: h('input', { type: 'checkbox', checked: OPT.lowSpeed })
+      gap: h('input', { type: 'number', min: 0.01, step: '0.1', value: OPT.gapHa }), low: h('input', { type: 'checkbox', checked: OPT.lowSpeed }), auto: h('input', { type: 'checkbox', checked: OPT.auto })
     };
+    const hid = [...B.fields.values()].filter(f => f.auto && f.auto.off);
     F.run.value = OPT.minRun;
     const line = (n, i, s) => h('label', { cls: 'f' }, h('span', {}, t(n)), i, s && h('small', {}, t(s)));
     const d = h('dialog', {}, h('form', { method: 'dialog', onsubmit: () => {
       const [a, b] = (F.start.value || '00:00').split(':').map(Number), n = (e, z) => { const v = parseFloat(e.value); return isFinite(v) && v >= 0 ? v : z; };
-      Object.assign(OPT, { startMin: a * 60 + b, minRun: +F.run.value, turnSec: n(F.turn, 2) * 60, maxSpeed: n(F.max, 0), sensor: F.sens.value.trim(), gapHa: n(F.gap, 1) || 1, lowSpeed: F.low.checked, at: Date.now() });
+      Object.assign(OPT, { startMin: a * 60 + b, minRun: +F.run.value, turnSec: n(F.turn, 2) * 60, maxSpeed: n(F.max, 0), sensor: F.sens.value.trim(), gapHa: n(F.gap, 1) || 1, lowSpeed: F.low.checked, auto: F.auto.checked, at: Date.now() });
       B.opt = Object.assign({}, OPT); store.set('opt', OPT); if (S.works.length || S.ran) note(t('recalc'), true);
-    } }, h('h2', {}, t('settings')), line('sStart', F.start), line('sRun', F.run, 'sRunH'), line('sTurn', F.turn, 'sTurnH'), line('sMax', F.max, 'sMaxH'), line('sSens', F.sens, 'sSensH'), line('sGap', F.gap, 'sGapH'), line('sLow', F.low),
+    } }, h('h2', {}, t('settings')), line('sStart', F.start), line('sRun', F.run, 'sRunH'), line('sTurn', F.turn, 'sTurnH'), line('sMax', F.max, 'sMaxH'), line('sSens', F.sens, 'sSensH'), line('sGap', F.gap, 'sGapH'), line('sLow', F.low), line('sAuto', F.auto, 'sAutoH'),
+      hid.length ? h('button', { type: 'button', onclick: () => { hid.forEach(f => { f.auto.off = false; f.auto.at = Date.now(); }); touched(); d.close(); note(t('recalc'), true); } }, t('unhide') + ': ' + hid.length) : '',
       h('div', { cls: 'act' }, h('button', { type: 'button', onclick: () => d.close() }, t('cancel')), h('button', { cls: 'go' }, t('save')))));
     d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();
   }
@@ -1848,10 +2060,10 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
     const H = 1e4, u = ', ' + t('ha'), ws = live(), fs = [...S.total].filter(x => x[1]), by = new Map();
     for (const w of ws) by.has(w.unit) ? by.get(w.unit).push(w) : by.set(w.unit, [w]);
     const sheets = [
-      { name: t('byField'), widths: [30], rows: [[t('field'), t('area'), t('done') + u, t('pct'), t('overlap') + u, t('gap') + u, t('rest') + u], ...fs.map(([f, r]) => [f.name, f.area / H, r.covered / H, r.covered / f.area * 100, r.overlap / H, r.gap / H, r.rest / H])] },
+      { name: t('byField'), widths: [30], rows: [[t('field'), t('area'), t('done') + u, t('pct'), t('overlap') + u, t('gap') + u, t('rest') + u], ...fs.map(([f, r]) => [fname(f), f.area / H, r.covered / H, r.covered / f.area * 100, r.overlap / H, r.gap / H, r.rest / H])] },
       { name: t('byUnit'), widths: [30], rows: [[t('unit'), t('done') + u, t('time') + ', ' + t('h'), t('dist') + ', ' + t('km'), t('perf') + ', ' + t('hah')], ...[...by].map(([k, a]) => [k.name, workHa(a) / H, hours(a), kms(a), perf(a)])] },
       { name: t('works'), widths: [30, 24, 18, 18, 24], rows: [[t('field'), t('unit'), t('begin'), t('end'), t('width'), t('done') + u, t('pct'), t('overlap') + u, t('gap') + u, t('time') + ', ' + t('h'), t('dist') + ', ' + t('km'), t('avg') + ', ' + t('kmh')],
-        ...ws.map(w => [w.field.name, w.unit.name, dt(w.t0, { dateStyle: 'short', timeStyle: 'short' }), dt(w.t1, { dateStyle: 'short', timeStyle: 'short' }), w.width || t('needW'), w.res && w.res.covered / H, w.res && w.res.covered / w.field.area * 100, w.res && w.res.overlap / H, w.res && w.res.gap / H, w.dur / HOUR, w.dist / 1000, w.dist / w.dur * 3.6])] }
+        ...ws.map(w => [fname(w.field), w.unit.name, dt(w.t0, { dateStyle: 'short', timeStyle: 'short' }), dt(w.t1, { dateStyle: 'short', timeStyle: 'short' }), w.width || t('needW'), w.res && w.res.covered / H, w.res && w.res.covered / w.field.area * 100, w.res && w.res.overlap / H, w.res && w.res.gap / H, w.dur / HOUR, w.dist / 1000, w.dist / w.dur * 3.6])] }
     ];
     saveFile(`hectares_${S.from}_${S.to}.xlsx`, HA.xlsx(sheets));
   }
