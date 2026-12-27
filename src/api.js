@@ -2,15 +2,14 @@
 (function (root) {
   'use strict';
   const INVALID = -348201.3876, WIDTH = ['width', 'ширина', 'ширина захвата', 'захват', 'en', 'eni'], SHIFT = ['deviation', 'смещение'];
-  const ERR = { 1: 'сессия истекла, откройте приложение заново', 4: 'неверные параметры запроса', 5: 'ошибка выполнения запроса', 6: 'неизвестная ошибка сервера', 7: 'нет прав доступа', 8: 'неверный токен или пароль', 1003: 'сервер занят другим запросом', 1004: 'слишком много сообщений, сократите период' };
   const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : null; };
   const pick = (list, names) => { for (const [k, v] of list) if (names.includes(String(k).trim().toLowerCase())) { const n = num(v); if (n !== null) return n; } return null; };
-  const fail = (code, what) => Object.assign(new Error((what ? what + ': ' : '') + (ERR[code] || 'ошибка ' + code)), { code });
+  const fail = (code, what) => Object.assign(new Error((what ? what + ': ' : '') + (HA.words('e' + code).length > 1 ? HA.t('e' + code) : HA.t('eAny') + ' ' + code)), { code });
 
   function script(src) {
     return new Promise((ok, no) => {
       const s = document.createElement('script');
-      s.src = src; s.onload = ok; s.onerror = () => no(new Error('сервер ' + src.split('/wsdk')[0] + ' не отвечает. Проверьте адрес и начало: http:// или https://'));
+      s.src = src; s.onload = ok; s.onerror = () => no(new Error(HA.t('eHost') + ' ' + src.split('/wsdk')[0]));
       document.head.appendChild(s);
     });
   }
@@ -21,7 +20,7 @@
     const S = root.wialon.core.Session.getInstance();
     S.initSession(u.origin);
     await new Promise((ok, no) => {
-      const cb = code => code ? no(fail(code, 'Вход не выполнен')) : ok();
+      const cb = code => code ? no(fail(code, HA.t('eLogin'))) : ok();
       if (authHash) S.loginAuthHash(authHash, '', cb);
       else if (sid) S.duplicate(sid, '', true, cb);
       else S.loginToken(token, '', cb);

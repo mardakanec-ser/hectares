@@ -23,17 +23,17 @@
   const pause = () => new Promise(r => setTimeout(r));
   const OPT = Object.assign({}, HA.DEFAULTS, { sensor: '', gapHa: 1, auto: true }, store.get('opt', {}));
 
-  let api, map, layers, S, B, unsaved = 0, saveTimer = 0, viewNo = 0;   // B — база работ, unsaved — изменения, которых нет в файле
+  let api, map, layers, S, B, unsaved = 0, saveTimer = 0, viewNo = 0, noSat = false;   // B — база работ, unsaved — изменения, которых нет в файле
   const fresh = () => ({ fields: [], units: [], pickU: new Set(), pickF: new Set(), works: [], total: new Map(), group: 'field', sel: null, open: new Set(), period: 'week', from: '', to: '', busy: false, ran: false, unions: new Map() });
 
   /* ---------- вход ---------- */
   const q = new URLSearchParams(location.search);
   const cfg = (window.HA_CONFIG && window.HA_CONFIG.wialonUrl) || '';
-  HA.setLang(store.get('lang', q.get('lang') === 'az' ? 'az' : 'ru'));
+  HA.setLang(store.get('lang', q.get('lang')));
 
-  function login(err) {
-    const host = h('input', { value: cfg || q.get('baseUrl') || store.get('host', ''), placeholder: 'https://', disabled: !!cfg, autocomplete: 'url' });
-    const token = h('input', { type: 'password', autocomplete: 'off' });
+  function login(err, typed) {
+    const host = h('input', { value: cfg || (typed && typed[0]) || q.get('baseUrl') || store.get('host', ''), placeholder: 'https://', disabled: !!cfg, autocomplete: 'url' });
+    const token = h('input', { type: 'password', autocomplete: 'off', value: typed ? typed[1] : '' });
     const full = () => /^https?:\/\//i.test(host.value) ? host.value.trim() : 'https://' + host.value.trim();
     const go = e => {
       e.preventDefault();
@@ -45,15 +45,28 @@
       Object.entries({ client_id: 'Hectares', access_type: 0x100 | 0x200, activation_time: 0, duration: DAY, flags: 1, redirect_uri: location.origin + location.pathname }).forEach(([k, v]) => u.searchParams.set(k, v));
       location.href = u.href;
     };
-    const b = h('button', { cls: 'go' }, t('viaW'));
+    const b = h('button', { cls: 'go' }, t(token.value.trim() ? 'enter' : 'viaW'));
     token.addEventListener('input', () => { b.textContent = token.value.trim() ? t('enter') : t('viaW'); });
-    const lang = langBtn(() => login()); lang.className = 'lang';
+    const lang = langs(() => login(err && HA.again(err), [host.value, token.value]));
     $('#app').replaceChildren(h('div', { id: 'gate' }, h('form', { id: 'login', onsubmit: go }, h('span', { cls: 'logo', role: 'img', 'aria-label': 'Yollar' }), lang, h('h1', {}, t('title')), h('p', {}, t('login')),
       h('label', {}, t('server'), host), h('label', {}, t('token'), token),
       h('div', { cls: 'act' }, b, h('button', { type: 'button', onclick: () => openFile(async f => { const d = await HA.db.fromBlob(f); start(async () => offline(d.host), d); }) }, t('dbOpen')), h('button', { type: 'button', onclick: () => start(async () => HA.demo()) }, t('demo'))),
       err && h('div', { cls: 'err', role: 'alert' }, err))));
   }
-  const langBtn = redraw => h('button', { type: 'button', onclick: () => { const l = HA.locale() === 'az-AZ' ? 'ru' : 'az'; HA.setLang(l); store.set('lang', l); document.documentElement.lang = l; redraw(); } }, HA.locale() === 'az-AZ' ? 'RU' : 'AZ');
+  /* Флаги рисуются SVG: в Windows эмодзи-флаги показываются буквами */
+  const FLAGS = {
+    az: ['Azərbaycan', '<path fill="#00b5e2" d="M0 0h24v16H0z"/><path fill="#ef3340" d="M0 5.33h24V16H0z"/><path fill="#509e2f" d="M0 10.67h24V16H0z"/><circle cx="11.5" cy="8" r="2.4" fill="#fff"/><circle cx="12.1" cy="8" r="2" fill="#ef3340"/><path fill="#fff" d="m14.2 6.6.35.56.64-.15-.15.64.56.35-.56.35.15.64-.64-.15-.35.56-.35-.56-.64.15.15-.64L12.8 8l.56-.35-.15-.64.64.15z"/>'],
+    ru: ['Русский', '<path fill="#fff" d="M0 0h24v16H0z"/><path fill="#0039a6" d="M0 5.33h24V16H0z"/><path fill="#d52b1e" d="M0 10.67h24V16H0z"/>'],
+    en: ['English', '<path fill="#012169" d="M0 0h24v16H0z"/><path stroke="#fff" stroke-width="3.2" d="m0 0 24 16M24 0 0 16"/><path stroke="#c8102e" stroke-width="1.2" d="m0 0 24 16M24 0 0 16"/><path stroke="#fff" stroke-width="5.2" d="M12 0v16M0 8h24"/><path stroke="#c8102e" stroke-width="3" d="M12 0v16M0 8h24"/>']
+  };
+  const langs = redraw => h('div', { cls: 'langs', role: 'group' }, Object.entries(FLAGS).map(([l, [name, svg]]) => {
+    const b = h('button', { type: 'button', title: name, 'aria-label': name, 'data-l': l, 'aria-pressed': String(HA.lang() === l), onclick: () => { if (HA.lang() === l) return; HA.setLang(l); store.set('lang', l); redraw(); $(`[data-l=${l}]`).focus(); } });
+    b.innerHTML = `<svg viewBox="0 0 24 16" aria-hidden="true">${svg}</svg>`; return b;
+  }));
+  /* Подпись, ширина которой равна самому длинному переводу: при смене языка кнопки стоят на месте */
+  const wide = (text, all) => h('span', { cls: 'fix', 'data-w': all.join('\n') }, text);
+  const fix = n => wide(t([n].flat()[0]), [n].flat().flatMap(HA.words));
+  const count = (n, v) => { const of = (a, b) => a + ': ' + (v || b.toLowerCase()) + ' ▾'; return wide(of(t(n), t('all')), HA.words(n).map((x, i) => of(x, HA.words('all')[i]))); };
 
   /* Просмотр базы без подключения к Wialon */
   const offline = host => ({ offline: true, demo: host === 'demo', user: '', host, units: async () => [], zones: async () => [] });
@@ -157,23 +170,31 @@
   }
 
   function shell() {
-    const per = ['today', 'yesterday', 'week', 'month'].map(p => h('button', { type: 'button', 'data-p': p, onclick: () => { setPeriod(p); head(); view(true); } }, t(p)));
+    const per = ['today', 'yesterday', 'week', 'month'].map(p => h('button', { type: 'button', 'data-p': p, onclick: () => { setPeriod(p); head(); view(true); } }, fix(p)));
     $('#app').replaceChildren(
-      h('div', { id: 'banner', role: 'img', 'aria-label': 'Yollar', hidden: store.get('noBanner', false) }, h('span', { cls: 'logo' }), api.demo && h('span', { cls: 'demo' }, t('demoB')),
+      h('div', { id: 'banner', role: 'img', 'aria-label': 'Yollar', hidden: store.get('noBanner', false) }, h('span', { cls: 'logo' }),
         h('button', { title: t('hideB'), 'aria-label': t('hideB'), onclick: () => banner(false) }, '×')),
-      h('header', {}, h('h1', {}, t('title')), api.demo && h('span', { cls: 'demo', id: 'demo2', hidden: !store.get('noBanner', false) }, t('demoB')),
+      h('header', {}, h('h1', {}, fix('title')),
         h('div', { cls: 'seg' }, per),
         h('input', { type: 'date', id: 'd0', 'aria-label': t('begin'), onchange: e => { S.from = e.target.value; S.period = ''; head(); view(true); } }),
         h('input', { type: 'date', id: 'd1', 'aria-label': t('end'), onchange: e => { S.to = e.target.value; S.period = ''; head(); view(true); } }),
         drop('U'), drop('F'),
         h('button', { cls: 'go', id: 'go', onclick: () => api.offline ? login() : S.busy ? (S.stop = true) : run() }), h('span', { cls: 'sp' }),
         baseMenu(),
-        h('button', { id: 'xls', onclick: excel }, t('excel')), h('button', { onclick: settings }, t('settings')), langBtn(() => { shell(); if (S.sel) select(S.sel, true); }),
+        h('button', { id: 'xls', onclick: excel }, t('excel')), h('button', { onclick: settings }, fix('settings')), langs(relang),
         h('div', { id: 'prog', hidden: true }, h('i'))),
       h('div', { id: 'msg', hidden: true, role: 'status' }),
       h('main', {}, h('section', { id: 'side' }, h('div', { id: 'kpi', hidden: true }), h('div', { id: 'tabs', hidden: true }), h('div', { id: 'list' })),
         h('section', { id: 'mapw' }, h('div', { id: 'map' }), h('div', { id: 'card', hidden: true }))));
     mapInit(); head(); draw();
+  }
+  /* Смена языка: масштаб карты, прокрутка, выбранное поле и сообщение остаются */
+  function relang() {
+    const c = map.getCenter(), z = map.getZoom(), y = ['#list', 'main'].map(s => $(s).scrollTop), m = $('#msg'), text = m.textContent, info = m.className;
+    shell(); map.setView(c, z, { animate: false });
+    if (S.sel) select(S.sel, true);
+    if (text) note(HA.again(text), info);
+    ['#list', 'main'].forEach((s, i) => { $(s).scrollTop = y[i]; });
   }
   function baseMenu() {
     const pop = h('div', { cls: 'pop base', hidden: true }), hide = f => () => { pop.hidden = true; f(); };
@@ -188,14 +209,14 @@
   }
   function clamp(pop) { pop.style.left = ''; const o = pop.getBoundingClientRect().right - innerWidth + 12; if (o > 0 && getComputedStyle(pop).position === 'absolute') pop.style.left = -o + 'px'; }
 
-  function banner(show) { store.set('noBanner', !show); $('#banner').hidden = !show; if ($('#demo2')) $('#demo2').hidden = show; map.invalidateSize(); }
+  function banner(show) { store.set('noBanner', !show); $('#banner').hidden = !show; map.invalidateSize(); }
   function head() {
     document.querySelectorAll('[data-p]').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === S.period));
     $('#d0').value = S.from; $('#d1').value = S.to;
-    $('#go').textContent = api.offline ? t('viaW') : S.busy ? t('stop') : t('calc');
-    if ($('#bB')) $('#bB').textContent = t('base') + ': ' + B.works.size + (unsaved ? ' •' : '') + ' ▾';
-    $('#bU').textContent = t('units') + ': ' + (S.pickU.size || t('all').toLowerCase()) + ' ▾';
-    $('#bF').textContent = t('fields') + ': ' + (S.pickF.size || t('all').toLowerCase()) + ' ▾';
+    $('#go').replaceChildren(fix(api.offline ? 'viaW' : S.busy ? ['stop', 'calc'] : ['calc', 'stop']));
+    if ($('#bB')) $('#bB').replaceChildren(count('base', B.works.size + (unsaved ? ' •' : '')));
+    $('#bU').replaceChildren(count('units', S.pickU.size));
+    $('#bF').replaceChildren(count('fields', S.pickF.size));
     $('#xls').disabled = !S.works.length || S.busy;
   }
   function note(text, info) { const m = $('#msg'); m.hidden = !text; m.className = info ? 'info' : ''; m.textContent = text || ''; }
@@ -378,13 +399,13 @@
     }
     const ws = live(), tot = [...S.total.values()].filter(Boolean), T = k => sum(tot, x => x[k]), missing = ws.filter(w => !w.width).length, autoHa = sum([...S.total].filter(([f, r]) => f.auto && r), x => x[1].covered);
     const cell = (a, b, c) => h('div', {}, h('dt', {}, c && h('i', { cls: 'dot', style: 'background:' + c }), a), h('dd', {}, b));
-    kpi.replaceChildren(h('div', { cls: 'sub' }, t('done')), h('div', { cls: 'big' }, ha(T('covered')) + ' ', h('small', {}, t('ha'))),
-      h('div', { cls: 'sub' }, t('once') + '. ' + t('bypass') + ': ' + ha(workHa(ws)) + ' ' + t('ha')),
+    kpi.replaceChildren(api.demo ? h('div', { cls: 'demo' }, t('demoB')) : '', h('div', { cls: 'sub' }, t('done')), h('div', { cls: 'big' }, ha(T('covered')) + ' ', h('small', {}, t('ha'))),
+      h('div', { cls: 'sub' }, t('once')), h('div', { cls: 'sub' }, t('bypass') + ': ' + ha(workHa(ws)) + ' ' + t('ha')),
       autoHa > 0 ? h('div', { cls: 'sub' }, t('inclAuto') + ': ' + ha(autoHa) + ' ' + t('ha')) : '',
       h('dl', {}, cell(t('overlap'), ha(T('overlap')), 'var(--over)'), cell(t('gap'), ha(T('gap')), 'var(--gap)'), cell(t('time'), nf(hours(ws), 1) + ' ' + t('h')), cell(t('perf'), nf(perf(ws), 1) + ' ' + t('hah'))),
       missing ? h('div', { cls: 'need', style: 'margin-top:8px' }, t('outW') + ': ' + missing) : '');
     tabs.replaceChildren(...[['field', 'byField'], ['unit', 'byUnit'], ['day', 'byDay'], ['work', 'works']].map(([g, n]) =>
-      h('button', { 'aria-pressed': String(S.group === g), onclick: () => { S.group = g; draw(); } }, t(n))));
+      h('button', { 'aria-pressed': String(S.group === g), onclick: () => { S.group = g; draw(); } }, fix(n))));
     const out = [];
     if (S.group === 'work') S.works.forEach(w => out.push(row(w, true)));
     else {
@@ -416,7 +437,7 @@
       h('span', { cls: 'm' }, dt(w.t0) + ' – ' + dt(w.t1, { hour: '2-digit', minute: '2-digit' }) + ' · ' + nf(w.dur / HOUR, 1) + ' ' + t('h')),
       h('span', { cls: 'm r' }, w.off ? t('skipped') : w.res ? pct(w.res.covered, w.field.area) : ''));
     if (guessed(w)) e.append(h('span', { cls: 'm' }, t('guess') + ' ' + nf(w.width, 1) + ' ' + t('m')));
-    if (!w.width) e.append(h('label', { cls: 'need', onclick: ev => ev.stopPropagation() }, t('needW') + ', m'.replace('m', HA.locale() === 'az-AZ' ? 'm' : 'м'), h('input', { type: 'number', min: 0, step: '0.1', onchange: ev => setWidth(w.unit, 'width', ev.target.value) })));
+    if (!w.width) e.append(h('label', { cls: 'need', onclick: ev => ev.stopPropagation() }, t('needW') + ', ' + t('m'), h('input', { type: 'number', min: 0, step: '0.1', onchange: ev => setWidth(w.unit, 'width', ev.target.value) })));
     return e;
   }
 
@@ -430,12 +451,12 @@
       [t('osm')]: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap' })
     };
     if (api.tile) { const W = L.tileLayer('', { maxZoom: 20, maxNativeZoom: 17, attribution: 'Wialon' }); W.getTileUrl = c => api.tile(c.x, c.y, W._getZoomForUrl()); base[t('wmap')] = W; }
-    const last = store.get('base', t('sat')); (base[last] || base[t('sat')]).addTo(map);
+    const names = ['sat', 'osm', 'wmap'], last = store.get('base', 'sat'); (base[t(last === 'sat' && noSat ? 'osm' : last)] || base[t('sat')]).addTo(map);
     /* Спутник бывает закрыт в сети: если не пришло ни одной плитки, показываем схему */
     const sat = base[t('sat')]; let bad = 0, good = 0, auto = false;
     sat.on('tileload', () => { good++; });
-    sat.on('tileerror', () => { if (++bad >= 4 && !good && map.hasLayer(sat)) { auto = true; map.removeLayer(sat); base[t('osm')].addTo(map); auto = false; if ($('#msg').hidden) note(t('noSat'), true); } });
-    map.on('baselayerchange', e => { if (!auto) store.set('base', e.name); });
+    sat.on('tileerror', () => { if (++bad >= 4 && !good && map.hasLayer(sat)) { noSat = auto = true; map.removeLayer(sat); base[t('osm')].addTo(map); auto = false; if ($('#msg').hidden) note(t('noSat'), true); } });
+    map.on('baselayerchange', e => { if (!auto) store.set('base', names.find(n => t(n) === e.name)); });
     L.control.layers(base, null, { position: 'topright' }).addTo(map);
     layers = { f: L.layerGroup().addTo(map), o: L.layerGroup().addTo(map) };
     if (S.fields.length) fit(S.fields);
