@@ -61,8 +61,8 @@ dd{margin:0;font-weight:600}
 #card dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:6px 14px;margin:8px 0 0}
 #card .act{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
 #card .act input[type=number]{width:74px;padding:4px 6px}
-.lbl{background:none;border:0;box-shadow:none;color:#fff;font-weight:600;text-shadow:0 0 3px #000,0 0 3px #000}
-.lbl::before{display:none}
+.lbl{color:#fff;font-weight:600;font-size:12px;text-shadow:0 0 3px #000,0 0 3px #000}
+.lbl span{position:absolute;transform:translate(-50%,-50%);white-space:nowrap}
 #prog{position:absolute;top:0;left:0;right:0;height:3px;z-index:1200}
 #prog i{display:block;height:100%;background:var(--ok);transition:width .2s}
 #msg{padding:9px 16px;background:#fdeceA;border-bottom:1px solid #efb9b2;color:#7d1d12}
@@ -171,3 +171,5 @@ header .langs{margin-left:4px}
 #card.min h2 .sum{display:inline;color:var(--act);flex:none}
 #card{max-height:calc(100% - 38px);overflow:auto}
 @media(max-width:860px){#card{z-index:1001}#card .turn .fix{display:none}#card h2{padding-right:70px}#card.min h2{gap:10px;white-space:normal}}
+#upd{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:3000;display:flex;gap:14px;align-items:center;max-width:calc(100vw - 24px);padding:10px 12px 10px 18px;background:var(--ink);color:#fff;border-radius:10px;box-shadow:0 8px 28px #0005}
+#upd .go{background:var(--brand);border-color:var(--brand);color:var(--ink)}

@@ -489,20 +489,41 @@
     sat.on('tileerror', () => { if (++bad >= 4 && !good && map.hasLayer(sat)) { noSat = auto = true; map.removeLayer(sat); base[t('osm')].addTo(map); auto = false; if ($('#msg').hidden) note(() => t('noSat'), true); } });
     map.on('baselayerchange', e => { if (!auto) store.set('base', names.find(n => t(n) === e.name)); });
     const lc = L.control.layers(base, null, { position: 'topright' }).addTo(map); lc._layersLink.title = t('layers');
-    layers = { f: L.layerGroup().addTo(map), o: L.layerGroup().addTo(map) };
+    layers = { f: L.layerGroup().addTo(map), o: L.layerGroup().addTo(map), l: L.layerGroup().addTo(map) };
+    labels = []; map.on('zoomend', placeLabels);
     if (S.fields.length) fit(S.fields);
   }
   function fit(fs) { fs = fs.filter(f => !gone(f)); if (!fs.length || edit) return; map.fitBounds(L.latLngBounds(fs.flatMap(f => [[f.llbox[0], f.llbox[1]], [f.llbox[2], f.llbox[3]]])), { paddingTopLeft: [30, 64], paddingBottomRight: [64, 30 + ($('#card').hidden ? 0 : Math.min($('#card').offsetHeight + 20, $('#map').offsetHeight * .55))], animate: false }); }
+  let labels = [];   // подписи полей текущей карты
   function paintFields() {
-    layers.f.clearLayers();
+    layers.f.clearLayers(); labels = [];
     const has = new Map(), best = new Map(); for (const [g, r] of S.total) if (!has.has(g.field) || (r && (!has.get(g.field) || r.covered > has.get(g.field).covered))) { has.set(g.field, r); best.set(g.field, g); }
     for (const f of S.fields) {
       if ((S.pickF.size && !S.pickF.has(f.id)) || gone(f) || (!f.live && !f.own && !has.has(f)) || (edit && edit.f === f)) continue;
       const r = has.get(f), on = S.sel && fieldOf(S.sel) === f;
       const p = L.polygon(f.ll, { dashArray: f.auto ? '7 6' : null, color: on ? '#fff' : f.auto ? '#ffd24a' : r ? '#8dc63f' : '#dfe8e0', weight: on ? 3 : 2, fillColor: '#5e9a2a', fillOpacity: on || !r ? 0.04 : 0.15 + 0.45 * Math.min(1, r.covered / f.area) });
-      p.bindTooltip(h('span', {}, fname(f) + (r ? ' · ' + pct(r.covered, f.area) : '')), { permanent: S.fields.length <= 60, direction: 'center', className: 'lbl' });
+      const full = fname(f) + (r ? ' · ' + pct(r.covered, f.area) : '');
+      p.bindTooltip(h('span', {}, full), { sticky: true, direction: 'top' });
+      labels.push({ f, p, on, texts: [full, f.name, ...(r ? [pct(r.covered, f.area)] : [])] });
       p.on('click', () => { if (!edit && (has.has(f) || f.own)) { const g = best.get(f); if (g) S.open.add('field' + g.key); select(g || f); } });
       layers.f.addLayer(p);
+    }
+    placeLabels();
+  }
+  /* Подпись ставится, если помещается в поле и не задевает другие: полная, только название или только процент.
+     Остальные поля подписываются при наведении и при приближении. */
+  const pen = document.createElement('canvas').getContext('2d');
+  function placeLabels() {
+    layers.l.clearLayers(); pen.font = '600 12px ' + getComputedStyle(document.body).fontFamily;
+    const put = [];
+    for (const { f, p, on, texts } of labels.sort((a, b) => b.on - a.on || b.f.area - a.f.area)) {
+      const [a0, o0, a1, o1] = f.llbox, A = map.latLngToContainerPoint([a1, o0]), Z = map.latLngToContainerPoint([a0, o1]), c = p.getCenter(), q = map.latLngToContainerPoint(c);
+      if (Z.y - A.y < 18) continue;
+      for (const s of texts) {
+        const w = pen.measureText(s).width / 2 + 4, box = [q.x - w, q.y - 9, q.x + w, q.y + 9];
+        if (2 * w > Z.x - A.x || put.some(b => box[0] < b[2] && b[0] < box[2] && box[1] < b[3] && b[1] < box[3])) continue;
+        put.push(box); layers.l.addLayer(L.marker(c, { interactive: false, keyboard: false, icon: L.divIcon({ className: 'lbl', iconSize: [0, 0], html: h('span', {}, s) }) })); break;
+      }
     }
   }
   /* ---------- рисование полей ---------- */
@@ -661,6 +682,33 @@
     ];
     saveFile(`hectares_${S.from}_${S.to}.xlsx`, HA.xlsx(sheets));
   }
+
+  /* ---------- новая версия ---------- */
+  const mine = (document.querySelector('meta[name=version]') || {}).content;
+  /* Возвращает номер новой версии, если сайт уже отдаёт её страницу */
+  async function fresher() {
+    if (!location.protocol.startsWith('http')) return false;
+    try {
+      const r = await fetch('version.json?' + Date.now(), { cache: 'no-store' }), { v } = r.ok ? await r.json() : {};
+      if (!v || v === mine) return false;
+      return (await (await fetch(location.pathname, { cache: 'reload' })).text()).includes(`content="${v}"`) && v;
+    } catch { return false; }
+  }
+  async function offerUpdate() {
+    if (document.hidden || $('#upd') || !await fresher() || $('#upd')) return;
+    const bar = h('div', { id: 'upd', role: 'status' }), draw = () => bar.replaceChildren(h('span', {}, t('newV')), h('button', { cls: 'go', type: 'button', onclick: async () => { if (api && !api.demo && B) { clearTimeout(saveTimer); await keep(); } location.reload(); } }, t('upd')));
+    draw(); document.body.append(bar); new MutationObserver(draw).observe(document.documentElement, { attributeFilter: ['lang'] });
+  }
+  setInterval(offerUpdate, 5 * 60000); document.addEventListener('visibilitychange', offerUpdate);
+  /* Сразу после открытия, пока человек ничего не нажал, страница обновляется сама. Для одной версии это делается один раз. */
+  const entry = location.href; let busyHands = false;
+  for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { busyHands = true; }, { capture: true, once: true });
+  fresher().then(v => {
+    if (!v) return;
+    let tried = true; try { tried = sessionStorage['ha.upd'] === v; sessionStorage['ha.upd'] = v; } catch { /* хранилище закрыто: только кнопка */ }
+    if (busyHands || tried) return offerUpdate();
+    history.replaceState(null, '', entry); location.reload();   // параметры входа из Wialon нужны и новой странице
+  });
 
   /* ---------- запуск ---------- */
   const auth = { host: cfg || q.get('baseUrl') || q.get('hostUrl') || (q.get('access_token') && store.get('host', '')), sid: q.get('sid'), authHash: q.get('authHash'), token: q.get('access_token') };

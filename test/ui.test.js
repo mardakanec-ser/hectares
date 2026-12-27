@@ -20,6 +20,17 @@ function fakeSdk() {
   const S = { initSession: u => log.push('init ' + u), duplicate: (sid, u, c, cb) => { log.push('sid ' + sid); cb(0); }, loginAuthHash: (a, b, cb) => cb(8), loginToken: (a, b, cb) => cb(0), getCurrUser: () => ({ getName: () => 'u', getId: () => 1 }), getBaseGisUrl: () => 'https://local.test' };
   window.wialon = { core: { Session: { getInstance: () => S }, Remote: { getInstance: () => ({ remoteCall: (n, p, cb) => { log.push(n); setTimeout(() => n === 'messages/load_interval' && busy-- > 0 ? cb(1003) : cb(0, svc[n](p))); } }) } } };
 }
+test('подписи полей на карте не налезают друг на друга', async () => {
+  const b = await chromium.launch({ executablePath: process.env.CHROME || undefined }), p = await b.newPage({ viewport: { width: 1536, height: 760 } }); p.setDefaultTimeout(8000);
+  try {
+    await p.route('http*://**/*', r => r.abort()); await p.goto('file://' + path.join(__dirname, '../docs/index.html') + '?demo=1'); await p.waitForSelector('.lbl span');
+    const look = async () => { const r = await p.evaluate(() => [...document.querySelectorAll('.lbl span')].map(e => { const q = e.getBoundingClientRect(); return [q.left, q.top, q.right, q.bottom]; }));
+      r.forEach((x, i) => r.slice(i + 1).forEach(y => A.ok(x[2] <= y[0] || y[2] <= x[0] || x[3] <= y[1] || y[3] <= x[1], 'подписи пересеклись'))); return r.length; };
+    const zoom = async (s, n) => { for (let i = 0; i < n; i++) { await p.click('.leaflet-control-zoom-' + s); await p.waitForTimeout(400); await look(); } };
+    A.ok(await look() >= 5); await zoom('out', 3); A.equal(await look(), 0, 'на мелкой карте подписей нет'); await zoom('in', 4);
+    await p.click('[data-l=az]'); A.ok(await look() >= 1);
+  } finally { await b.close(); }
+});
 test('вход из Wialon Local и расчёт', async () => {
   const b = await chromium.launch({ executablePath: process.env.CHROME || undefined }), p = await b.newPage(), errs = [];
   p.on('pageerror', e => errs.push(e.message));
