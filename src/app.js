@@ -47,7 +47,7 @@
     };
     const b = h('button', { cls: 'go' }, t('viaW'));
     token.addEventListener('input', () => { b.textContent = token.value.trim() ? t('enter') : t('viaW'); });
-    $('#app').replaceChildren(h('form', { id: 'login', onsubmit: go }, h('h1', {}, t('title')), h('p', {}, t('login')),
+    $('#app').replaceChildren(h('form', { id: 'login', onsubmit: go }, h('div', { cls: 'pic', role: 'img', 'aria-label': 'Yollar' }, h('span', { cls: 'logo' })), h('h1', {}, t('title')), h('p', {}, t('login')),
       h('label', {}, t('server'), host), h('label', {}, t('token'), token),
       h('div', { cls: 'act' }, b, h('button', { type: 'button', onclick: () => openFile(async f => { const d = await HA.db.fromBlob(f); start(async () => offline(d.host), d); }) }, t('dbOpen')), h('button', { type: 'button', onclick: () => start(async () => HA.demo()) }, t('demo')), langBtn(() => login())),
       err && h('div', { cls: 'err', role: 'alert' }, err)));
@@ -158,7 +158,9 @@
   function shell() {
     const per = ['today', 'yesterday', 'week', 'month'].map(p => h('button', { type: 'button', 'data-p': p, onclick: () => { setPeriod(p); head(); view(true); } }, t(p)));
     $('#app').replaceChildren(
-      h('header', {}, h('h1', {}, t('title')), api.demo && h('span', { cls: 'demo' }, t('demoB')),
+      h('div', { id: 'banner', role: 'img', 'aria-label': 'Yollar', hidden: store.get('noBanner', false) }, h('span', { cls: 'logo' }), api.demo && h('span', { cls: 'demo' }, t('demoB')),
+        h('button', { title: t('hideB'), 'aria-label': t('hideB'), onclick: () => banner(false) }, '×')),
+      h('header', {}, h('h1', {}, t('title')), api.demo && h('span', { cls: 'demo', id: 'demo2', hidden: !store.get('noBanner', false) }, t('demoB')),
         h('div', { cls: 'seg' }, per),
         h('input', { type: 'date', id: 'd0', 'aria-label': t('begin'), onchange: e => { S.from = e.target.value; S.period = ''; head(); view(true); } }),
         h('input', { type: 'date', id: 'd1', 'aria-label': t('end'), onchange: e => { S.to = e.target.value; S.period = ''; head(); view(true); } }),
@@ -185,6 +187,7 @@
   }
   function clamp(pop) { pop.style.left = ''; const o = pop.getBoundingClientRect().right - innerWidth + 12; if (o > 0 && getComputedStyle(pop).position === 'absolute') pop.style.left = -o + 'px'; }
 
+  function banner(show) { store.set('noBanner', !show); $('#banner').hidden = !show; if ($('#demo2')) $('#demo2').hidden = show; map.invalidateSize(); }
   function head() {
     document.querySelectorAll('[data-p]').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === S.period));
     $('#d0').value = S.from; $('#d1').value = S.to;
@@ -499,17 +502,18 @@
     const hm = String(Math.floor(OPT.startMin / 60)).padStart(2, '0') + ':' + String(OPT.startMin % 60).padStart(2, '0');
     const F = {
       start: h('input', { type: 'time', value: hm }), run: h('select', {}, [80, 60, 40, 20].map(v => h('option', { value: v, selected: v === OPT.minRun }, v + '%'))),
-      turn: h('input', { type: 'number', min: 0, max: 60, value: OPT.turnSec / 60 }), max: h('input', { type: 'number', min: 0, value: OPT.maxSpeed }), sens: h('input', { value: OPT.sensor }),
-      gap: h('input', { type: 'number', min: 0.01, step: '0.1', value: OPT.gapHa }), low: h('input', { type: 'checkbox', checked: OPT.lowSpeed }), auto: h('input', { type: 'checkbox', checked: OPT.auto })
+      turn: h('input', { type: 'number', min: 0, max: 60, step: 'any', value: OPT.turnSec / 60 }), max: h('input', { type: 'number', min: 0, step: 'any', value: OPT.maxSpeed }), sens: h('input', { value: OPT.sensor }),
+      gap: h('input', { type: 'number', min: 0.01, step: 'any', value: OPT.gapHa }), low: h('input', { type: 'checkbox', checked: OPT.lowSpeed }), auto: h('input', { type: 'checkbox', checked: OPT.auto }), ban: h('input', { type: 'checkbox', checked: !store.get('noBanner', false) })
     };
     const hid = [...B.fields.values()].filter(f => f.auto && f.auto.off);
     F.run.value = OPT.minRun;
     const line = (n, i, s) => h('label', { cls: 'f' }, h('span', {}, t(n)), i, s && h('small', {}, t(s)));
     const d = h('dialog', {}, h('form', { method: 'dialog', onsubmit: () => {
+      const was = JSON.stringify(Object.assign({}, OPT, { at: 0 }));
       const [a, b] = (F.start.value || '00:00').split(':').map(Number), n = (e, z) => { const v = parseFloat(e.value); return isFinite(v) && v >= 0 ? v : z; };
       Object.assign(OPT, { startMin: a * 60 + b, minRun: +F.run.value, turnSec: n(F.turn, 2) * 60, maxSpeed: n(F.max, 0), sensor: F.sens.value.trim(), gapHa: n(F.gap, 1) || 1, lowSpeed: F.low.checked, auto: F.auto.checked, at: Date.now() });
-      B.opt = Object.assign({}, OPT); store.set('opt', OPT); if (S.works.length || S.ran) note(t('recalc'), true);
-    } }, h('h2', {}, t('settings')), line('sStart', F.start), line('sRun', F.run, 'sRunH'), line('sTurn', F.turn, 'sTurnH'), line('sMax', F.max, 'sMaxH'), line('sSens', F.sens, 'sSensH'), line('sGap', F.gap, 'sGapH'), line('sLow', F.low), line('sAuto', F.auto, 'sAutoH'),
+      B.opt = Object.assign({}, OPT); store.set('opt', OPT); banner(F.ban.checked); if (JSON.stringify(Object.assign({}, OPT, { at: 0 })) !== was && (S.works.length || S.ran)) note(t('recalc'), true);
+    } }, h('h2', {}, t('settings')), line('sStart', F.start), line('sRun', F.run, 'sRunH'), line('sTurn', F.turn, 'sTurnH'), line('sMax', F.max, 'sMaxH'), line('sSens', F.sens, 'sSensH'), line('sGap', F.gap, 'sGapH'), line('sLow', F.low), line('sAuto', F.auto, 'sAutoH'), line('sBan', F.ban),
       hid.length ? h('button', { type: 'button', onclick: () => { hid.forEach(f => { f.auto.off = false; f.auto.at = Date.now(); }); touched(); d.close(); note(t('recalc'), true); } }, t('unhide') + ': ' + hid.length) : '',
       h('div', { cls: 'act' }, h('button', { type: 'button', onclick: () => d.close() }, t('cancel')), h('button', { cls: 'go' }, t('save')))));
     d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();

@@ -97,3 +97,15 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
 .pop.base{width:320px}
 .pop.base p{margin:4px 0 10px;color:var(--mut)}
 .pop.base button{display:block;width:100%;margin-top:6px}
+:root{--pic:ASSET(banner);--logo:ASSET(logo)}
+.logo{display:block;background:#fffffff0 var(--logo) center/calc(100% - 28px) auto no-repeat;border-radius:8px;aspect-ratio:3.1}
+#banner{position:relative;display:flex;align-items:center;gap:12px;padding:0 46px 0 14px;flex:none;height:clamp(76px,min(8.3vw,18vh),170px);background:#d9a441 var(--pic) 0 50%/100% auto no-repeat}
+#banner .demo{align-self:flex-end;margin-bottom:10px}
+#banner button{position:absolute;right:8px;top:8px;width:28px;height:28px;padding:0;border:0;border-radius:50%;background:#0006;color:#fff;font-size:17px;line-height:1}
+#login{overflow:hidden}
+#banner .logo{flex:none;height:min(78%,110px)}
+#login .pic{display:flex;align-items:center;padding-left:20px;height:150px;margin:-24px -24px 20px;background:var(--pic) 88% 40%/auto 175px}
+#login .logo{height:58px}
+header{flex-wrap:wrap;gap:6px;padding:8px 14px}
+header button,header input{padding:6px 10px}
+@media(max-width:860px){#banner{background-size:auto 130%;background-position:8% 45%}}
