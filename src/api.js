@@ -4,6 +4,7 @@
   const INVALID = -348201.3876, WIDTH = ['width', 'ширина', 'ширина захвата', 'захват', 'en', 'eni'], SHIFT = ['deviation', 'смещение'];
   const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : null; };
   const pick = (list, names) => { for (const [k, v] of list) if (names.includes(String(k).trim().toLowerCase())) { const n = num(v); if (n !== null) return n; } return null; };
+  const OP = ['operation', 'операция', 'вид работы', 'вид работ', 'əməliyyat', 'iş növü'], word = list => { const e = list.find(([k, v]) => OP.includes(String(k).trim().toLowerCase()) && String(v || '').trim()); return e ? root.HA.tagKey('op', e[1]) : null; };
   const fail = (code, what) => Object.assign(new Error((what ? what + ': ' : '') + (HA.words('e' + code).length > 1 ? HA.t('e' + code) : HA.t('eAny') + ' ' + code)), { code });
 
   function script(src) {
@@ -48,7 +49,7 @@
       async units() {                                 // 1 общие + 8 произв. поля + 4096 датчики
         return (await search('avl_unit', 1 + 8 + 4096)).map(i => {
           const f = Object.values(i.flds || {}).map(x => [x.n, x.v]);
-          return { id: i.id, name: i.nm, width: pick(f, WIDTH), offset: pick(f, SHIFT) || 0, sensors: Object.values(i.sens || {}).map(s => ({ id: s.id, name: s.n })) };
+          return { id: i.id, name: i.nm, op: word(f), width: pick(f, WIDTH), offset: pick(f, SHIFT) || 0, sensors: Object.values(i.sens || {}).map(s => ({ id: s.id, name: s.n })) };
         });
       },
 
@@ -58,7 +59,7 @@
         for (const r of res) {
           for (const t of Object.values(r.trlrs || {})) {
             const jp = Object.entries(t.jp || {});
-            trailers.push({ rid: r.id, id: t.id, name: t.n, width: pick(jp, WIDTH), offset: pick(jp, SHIFT) || 0 });
+            trailers.push({ rid: r.id, id: t.id, name: t.n, op: word(jp), width: pick(jp, WIDTH), offset: pick(jp, SHIFT) || 0 });
           }
           const ids = Object.values(r.zl || {}).filter(z => z.t === 2 || z.t === 3).map(z => z.id);
           for (let k = 0; k < ids.length; k += 200) {
@@ -73,7 +74,7 @@
       /* Какой прицеп с шириной захвата был на объекте: [{t, trailer|null}] по времени */
       async bindings(unitId, from, to) {
         const ev = [];
-        for (const rid of new Set(trailers.filter(t => t.width).map(t => t.rid))) {
+        for (const rid of new Set(trailers.filter(t => t.width || t.op).map(t => t.rid))) {
           let r;
           try { r = await call('resource/get_trailer_bindings', { resourceId: rid, unitId, trailerId: 0, timeFrom: from - 366 * 86400, timeTo: to }); }
           catch (e) { if (e.code === 7 || e.code === 4) continue; throw e; }

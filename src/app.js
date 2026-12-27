@@ -20,12 +20,17 @@
   const day = ts => dt(ts, { day: '2-digit', month: '2-digit', year: 'numeric' });
   const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   const fname = f => f.name + (f.auto ? ' · ' + t('byTrack') : '');
+  /* Группа: работы одного вида и одной культуры на одном поле. Площадь считается внутри группы, пахота и посев не складываются. */
+  const isWork = x => !!x.seg, fieldOf = x => x.field || x;
+  const tags = x => [HA.tag('op', x.op), HA.tag('crop', x.crop)].filter(Boolean).join(' · ');
+  const groupKey = w => [w.fk, w.op || '', w.crop || ''].join('|');
+  const groupOf = w => S.groups.get(groupKey(w));
   const gone = f => !!((f.auto && f.auto.off) || (f.own && f.own.off));
   const pause = () => new Promise(r => setTimeout(r));
   const OPT = Object.assign({}, HA.DEFAULTS, { sensor: '', gapHa: 1, auto: true }, store.get('opt', {}));
 
   let api, map, layers, S, B, unsaved = 0, saveTimer = 0, viewNo = 0, noSat = false, edit = null;   // edit — рисуемое сейчас поле   // B — база работ, unsaved — изменения, которых нет в файле
-  const fresh = () => ({ fields: [], units: [], pickU: new Set(), pickF: new Set(), works: [], total: new Map(), group: 'field', sel: null, open: new Set(), period: 'week', from: '', to: '', busy: false, ran: false, unions: new Map() });
+  const fresh = () => ({ fields: [], units: [], pickU: new Set(), pickF: new Set(), works: [], total: new Map(), group: 'field', sel: null, open: new Set(), period: 'week', from: '', to: '', busy: false, ran: false, unions: new Map(), groups: new Map() });
 
   /* ---------- вход ---------- */
   const q = new URLSearchParams(location.search);
@@ -273,6 +278,7 @@
       for (const b of bind) if (b.t <= mid) b.trailer ? live.set(b.id, b.trailer) : live.delete(b.id);
       for (const x of live.values()) tr = x;
       w.tr = tr && tr.name; w.aw = (tr && tr.width) || w.unit.width; w.ao = tr ? tr.offset : w.unit.offset;
+      w.aop = (tr && tr.op) || w.unit.op || null; w.op = w.mop ?? w.aop ?? '';
       w.mw = w.mw || m.width || null; w.mo = w.mo ?? m.offset ?? null;
     }
     w.width = w.mw || w.aw || w.ew || (bind ? null : w.unit.width) || null;
@@ -317,7 +323,7 @@
     if (search) { any = findPlots(done); adopt(); for (const f of B.fields.values()) if (f.auto) fids.add(f.id); }
     for (const { u, found, hours, bind } of done) {
       const n = B.works.size, put = HA.db.replace(B, u.id, fids, from, to, hours, found, Date.now());
-      for (const w of put) { w.unit = u; w.field = B.fields.get(w.fk); applyWidth(w, bind); }
+      for (const w of put) { w.unit = u; w.field = B.fields.get(w.fk); applyWidth(w, bind); if (!w.crop) w.crop = lastCrop(w); }
       any = any || put.length > 0 || B.works.size !== n;
     }
     S.busy = false;
@@ -328,7 +334,14 @@
     head();
   }
 
-  function record(w, u, f, gap) { delete w.fieldId; return Object.assign(w, { u: u.id, fid: f.id, fk: f.key, off: false, mw: null, mo: null, ew: gap ? Math.round(gap * 10) / 10 : null, res: null, gapHa: null }); }
+  /* Культура берётся с предыдущей работы на поле, если после неё не было уборки */
+  function lastCrop(w) {
+    let p = null; for (const x of B.works.values()) if (x.fid === w.fid && x !== w && x.t0 <= w.t0 && x.crop && w.t0 - x.t0 < 300 * DAY && (!p || x.t0 > p.t0)) p = x;
+    if (!p || p.op === 'harvest' && p.day !== w.day) return null;
+    for (const x of B.works.values()) if (x.fid === w.fid && x.op === 'harvest' && x.t0 > p.t0 && x.day < w.day) return null;
+    return p.crop;
+  }
+  function record(w, u, f, gap) { delete w.fieldId; return Object.assign(w, { u: u.id, fid: f.id, fk: f.key, off: false, mw: null, mo: null, mop: null, aop: null, op: '', crop: null, ew: gap ? Math.round(gap * 10) / 10 : null, res: null, gapHa: null }); }
   /* Участки без геозон: сводит находки всех машин, сверяет с уже известными и считает работы на них */
   function findPlots(done) {
     let any = false;
@@ -367,29 +380,33 @@
     const a = new Date(y0, m0 - 1, d0).getTime() / 1000, b = new Date(y1, m1 - 1, d1 + 1).getTime() / 1000;
     const units = new Map(S.units.map(u => [u.id, u]));
     const works = [...B.works.values()].filter(w => w.day >= a && w.day < b && (!S.pickU.size || S.pickU.has(w.u)) && (!S.pickF.size || S.pickF.has(w.fid))).sort((p, q) => p.t0 - q.t0);
-    const fields = new Map(), total = new Map(), gone = () => no !== viewNo;
-    for (const w of works) { w.unit = units.get(w.u); w.field = B.fields.get(w.fk); fields.has(w.field) ? fields.get(w.field).push(w) : fields.set(w.field, [w]); }
+    const fields = new Map(), total = new Map(), late = () => no !== viewNo;
+    for (const w of works) {
+      w.unit = units.get(w.u); w.field = B.fields.get(w.fk);
+      const key = groupKey(w); let g = S.groups.get(key); if (!g || g.field !== w.field) S.groups.set(key, g = { key, field: w.field, op: w.op || '', crop: w.crop || '' });
+      fields.has(g) ? fields.get(g).push(w) : fields.set(g, [w]);
+    }
     const steps = works.length + fields.size || 1, slow = Date.now();
     let k = 0, last = slow;
     const tick = async () => { k++; if (Date.now() - last > 60) { last = Date.now(); if (last - slow > 250) progress(k / steps); await pause(); } };
     for (const w of works) {
       if (!w.width) w.res = null; else if (!w.res || w.gapHa !== OPT.gapHa) { w.res = stat(cover(w.field, [w])); w.gapHa = OPT.gapHa; }
-      await tick(); if (gone()) return;
+      await tick(); if (late()) return;
     }
-    for (const [f, all] of fields) {
+    for (const [g, all] of fields) {
       const ws = all.filter(w => w.width && !w.off);
-      if (ws.length < 2) total.set(f, ws.length ? ws[0].res : null);
+      if (ws.length < 2) total.set(g, ws.length ? ws[0].res : null);
       else {
         const key = OPT.gapHa + ';' + ws.map(w => [w.u, w.t0, w.at, w.width, w.offset].join()).join(';');
-        let c = S.unions.get(f); if (!c || c.key !== key) S.unions.set(f, c = { key, r: stat(cover(f, ws)) });
-        total.set(f, c.r);
+        let c = S.unions.get(g); if (!c || c.key !== key) S.unions.set(g, c = { key, r: stat(cover(g.field, ws)) });
+        total.set(g, c.r);
       }
-      await tick(); if (gone()) return;
+      await tick(); if (late()) return;
     }
     S.works = works; S.total = total; progress(null);
-    if (S.sel && !(S.sel.field ? works.includes(S.sel) : total.has(S.sel) || (S.sel.own && !gone(S.sel) && S.fields.includes(S.sel)))) { S.sel = null; layers.o.clearLayers(); $('#card').hidden = true; }
+    if (S.sel && !(isWork(S.sel) ? works.includes(S.sel) : total.has(S.sel) || (S.sel.own && !gone(S.sel) && S.fields.includes(S.sel)))) { S.sel = null; layers.o.clearLayers(); $('#card').hidden = true; }
     draw(); head();
-    if (jump && total.size) fit([...total.keys()]);
+    if (jump && total.size) fit([...total.keys()].map(g => g.field));
   }
 
   /* ---------- список ---------- */
@@ -406,30 +423,30 @@
       list.replaceChildren(S.busy ? '' : h('div', { id: 'empty' }, h('b', {}, t(S.ran ? 'nothing' : 'start')), t(S.ran ? 'nothingSub' : 'startSub')));
       $('#card').hidden = true; paintFields(); return;
     }
-    const ws = live(), tot = [...S.total.values()].filter(Boolean), T = k => sum(tot, x => x[k]), missing = ws.filter(w => !w.width).length, autoHa = sum([...S.total].filter(([f, r]) => f.auto && r), x => x[1].covered);
+    const ws = live(), tot = [...S.total.values()].filter(Boolean), T = k => sum(tot, x => x[k]), missing = ws.filter(w => !w.width).length, autoHa = sum([...S.total].filter(([g, r]) => g.field.auto && r), x => x[1].covered);
     const cell = (a, b, c) => h('div', {}, h('dt', {}, c && h('i', { cls: 'dot', style: 'background:' + c }), a), h('dd', {}, b));
     kpi.replaceChildren(api.demo ? h('div', { cls: 'demo' }, t('demoB')) : '', h('div', { cls: 'sub' }, t('done')), h('div', { cls: 'big' }, ha(T('covered')) + ' ', h('small', {}, t('ha'))),
       h('div', { cls: 'sub' }, t('once')), h('div', { cls: 'sub' }, t('bypass') + ': ' + ha(workHa(ws)) + ' ' + t('ha')),
       autoHa > 0 ? h('div', { cls: 'sub' }, t('inclAuto') + ': ' + ha(autoHa) + ' ' + t('ha')) : '',
       h('dl', {}, cell(t('overlap'), ha(T('overlap')), 'var(--over)'), cell(t('gap'), ha(T('gap')), 'var(--gap)'), cell(t('time'), nf(hours(ws), 1) + ' ' + t('h')), cell(t('perf'), nf(perf(ws), 1) + ' ' + t('hah'))),
       missing ? h('div', { cls: 'need', style: 'margin-top:8px' }, t('outW') + ': ' + missing) : '');
-    tabs.replaceChildren(...[['field', 'byField'], ['unit', 'byUnit'], ['day', 'byDay'], ['work', 'works']].map(([g, n]) =>
+    tabs.replaceChildren(...[['field', 'byField'], ['op', 'byOp'], ['unit', 'byUnit'], ['day', 'byDay'], ['work', 'works']].map(([g, n]) =>
       h('button', { 'aria-pressed': String(S.group === g), onclick: () => { S.group = g; draw(); } }, fix(n))));
     const out = [];
     if (S.group === 'work') S.works.forEach(w => out.push(row(w, true)));
     else {
       const m = new Map();
-      for (const w of S.works) { const k = S.group === 'field' ? w.field : S.group === 'unit' ? w.unit : w.day; m.has(k) ? m.get(k).push(w) : m.set(k, [w]); }
-      const items = [...m].sort((a, b) => S.group === 'day' ? a[0] - b[0] : a[0].name.localeCompare(b[0].name, undefined, { numeric: true }));
+      for (const w of S.works) { const k = S.group === 'field' ? groupOf(w) : S.group === 'op' ? w.op || '' : S.group === 'unit' ? w.unit : w.day; m.has(k) ? m.get(k).push(w) : m.set(k, [w]); }
+      const items = [...m].sort((a, b) => S.group === 'day' ? a[0] - b[0] : S.group === 'op' ? !a[0] - !b[0] || HA.tag('op', a[0]).localeCompare(HA.tag('op', b[0])) : S.group === 'field' ? a[0].field.name.localeCompare(b[0].field.name, undefined, { numeric: true }) || a[1][0].t0 - b[1][0].t0 : a[0].name.localeCompare(b[0].name, undefined, { numeric: true }));
       for (const [k, all] of items) {
         const on = all.filter(w => !w.off), isF = S.group === 'field', tt = isF ? S.total.get(k) : null, id = S.group + (k.key ?? k.id ?? k), open = S.open.has(id);
-        const v = isF ? (tt ? tt.covered : 0) : workHa(on), noW = on.some(w => !w.width);
+        const v = isF ? (tt ? tt.covered : 0) : S.group === 'op' ? sum([...S.total].filter(([g, r]) => g.op === k && r), x => x[1].covered) : workHa(on), noW = on.some(w => !w.width);
         out.push(h('button', { cls: 'item' + (isF && S.sel === k ? ' on' : ''), 'aria-expanded': String(open), onclick: () => {
           const now = isF ? !(open && S.sel === k) : !open; now ? S.open.add(id) : S.open.delete(id); if (isF) select(k); else draw();
-        } }, h('b', {}, (open ? '▾ ' : '▸ ') + (S.group === 'day' ? day(k) : isF ? fname(k) : k.name)), h('span', { cls: 'ha' }, ha(v) + ' ' + t('ha')),
-          h('span', { cls: 'm' }, isF ? t('of') + ' ' + ha(k.area) + ' ' + t('ha') + (tt ? ' · ' + t('overlap').toLowerCase() + ' ' + ha(tt.overlap) : '') : nf(hours(on), 1) + ' ' + t('h') + ' · ' + nf(kms(on), 1) + ' ' + t('km')),
-          h('span', { cls: 'm r' }, isF ? pct(v, k.area) : nf(perf(on), 1) + ' ' + t('hah')),
-          noW && h('span', { cls: 'need' }, t('outW')), isF && tt && bar(tt, k)));
+        } }, h('b', {}, (open ? '▾ ' : '▸ ') + (S.group === 'day' ? day(k) : S.group === 'op' ? HA.tag('op', k) || t('noOp') : isF ? fname(k.field) : k.name)), h('span', { cls: 'ha' }, ha(v) + ' ' + t('ha')),
+          h('span', { cls: 'm' }, isF ? (tags(k) ? tags(k) + ' · ' : '') + t('of') + ' ' + ha(k.field.area) + ' ' + t('ha') + (tt ? ' · ' + t('overlap').toLowerCase() + ' ' + ha(tt.overlap) : '') : nf(hours(on), 1) + ' ' + t('h') + ' · ' + nf(kms(on), 1) + ' ' + t('km')),
+          h('span', { cls: 'm r' }, isF ? pct(v, k.field.area) : nf(perf(on), 1) + ' ' + t('hah')),
+          noW && h('span', { cls: 'need' }, t('outW')), isF && tt && bar(tt, k.field)));
         if (open) all.forEach(w => out.push(row(w, false)));
       }
     }
@@ -443,7 +460,7 @@
     const g = S.group, title = g === 'field' ? w.unit.name : g === 'unit' ? fname(w.field) : fname(w.field) + ' · ' + w.unit.name;
     const e = h('div', { cls: 'item' + (full ? '' : ' sub') + (S.sel === w ? ' on' : '') + (w.off ? ' off' : ''), tabindex: 0, role: 'button', onclick: () => select(w), onkeydown: ev => { if (ev.target === e && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); select(w); } } },
       h('b', {}, title), h('span', { cls: 'ha' }, w.res ? ha(w.res.covered) + ' ' + t('ha') : '—'),
-      h('span', { cls: 'm' }, dt(w.t0) + ' – ' + dt(w.t1, { hour: '2-digit', minute: '2-digit' }) + ' · ' + nf(w.dur / HOUR, 1) + ' ' + t('h')),
+      h('span', { cls: 'm' }, dt(w.t0) + ' – ' + dt(w.t1, { hour: '2-digit', minute: '2-digit' }) + ' · ' + nf(w.dur / HOUR, 1) + ' ' + t('h') + (g !== 'field' && tags(w) ? ' · ' + tags(w) : '')),
       h('span', { cls: 'm r' }, w.off ? t('skipped') : w.res ? pct(w.res.covered, w.field.area) : ''));
     if (guessed(w)) e.append(h('span', { cls: 'm' }, t('guess') + ' ' + nf(w.width, 1) + ' ' + t('m')));
     if (!w.width) e.append(h('label', { cls: 'need', onclick: ev => ev.stopPropagation() }, t('needW') + ', ' + t('m'), h('input', { type: 'number', min: 0, step: '0.1', onchange: ev => setWidth(w.unit, 'width', ev.target.value) })));
@@ -473,13 +490,13 @@
   function fit(fs) { fs = fs.filter(f => !gone(f)); if (!fs.length || edit) return; map.fitBounds(L.latLngBounds(fs.flatMap(f => [[f.llbox[0], f.llbox[1]], [f.llbox[2], f.llbox[3]]])), { paddingTopLeft: [30, 64], paddingBottomRight: [64, 30 + ($('#card').hidden ? 0 : Math.min($('#card').offsetHeight + 20, $('#map').offsetHeight * .55))], animate: false }); }
   function paintFields() {
     layers.f.clearLayers();
-    const has = new Map(); for (const [f, r] of S.total) has.set(f, r);
+    const has = new Map(), best = new Map(); for (const [g, r] of S.total) if (!has.has(g.field) || (r && (!has.get(g.field) || r.covered > has.get(g.field).covered))) { has.set(g.field, r); best.set(g.field, g); }
     for (const f of S.fields) {
       if ((S.pickF.size && !S.pickF.has(f.id)) || gone(f) || (!f.live && !f.own && !has.has(f)) || (edit && edit.f === f)) continue;
-      const r = has.get(f), on = S.sel && (S.sel === f || S.sel.field === f);
+      const r = has.get(f), on = S.sel && fieldOf(S.sel) === f;
       const p = L.polygon(f.ll, { dashArray: f.auto ? '7 6' : null, color: on ? '#fff' : f.auto ? '#ffd24a' : r ? '#8dc63f' : '#dfe8e0', weight: on ? 3 : 2, fillColor: '#5e9a2a', fillOpacity: on || !r ? 0.04 : 0.15 + 0.45 * Math.min(1, r.covered / f.area) });
       p.bindTooltip(h('span', {}, fname(f) + (r ? ' · ' + pct(r.covered, f.area) : '')), { permanent: S.fields.length <= 60, direction: 'center', className: 'lbl' });
-      p.on('click', () => { if (!edit && (has.has(f) || f.own)) { S.open.add('field' + f.key); select(f); } });
+      p.on('click', () => { if (!edit && (has.has(f) || f.own)) { const g = best.get(f); if (g) S.open.add('field' + g.key); select(g || f); } });
       layers.f.addLayer(p);
     }
   }
@@ -512,6 +529,7 @@
     const { f: was, pts, name } = edit, now = Date.now();
     const f = HA.makeField({ id: 0, rid: 0, name: name.trim() || t('field'), type: 2, points: pts.map(p => ({ lat: p[0], lon: p[1] })) });
     if (!f || HA.crossed(pts)) return;
+    endEdit();
     f.id = was && was.own ? was.id : 'own_' + now.toString(36) + Math.random().toString(36).slice(2, 6);
     f.own = { at: now, off: false, gap: was && was.own ? was.own.gap : null }; f.key = HA.db.fieldKey(f);
     if (was && was.own) HA.db.rehome(B, was, f);
@@ -521,7 +539,7 @@
       HA.db.rehome(B, a, f); f.own.gap = f.own.gap || a.auto.gap; a.auto.off = true; a.auto.at = now; B.fields.set(a.key, a); S.pickF.delete(a.id);
     }
     if (S.pickF.size) S.pickF.add(f.id);
-    adopt(); endEdit(); touched(); await view(); select(f);
+    adopt(); touched(); await view(); select(f);
     const x = S.fields.filter(o => o !== f && !gone(o) && !o.old && (o.live || o.own) && HA.auto.overlap(o, f) > 0.05);
     note(x.length ? t('drawnX') + ' ' + x.map(fname).join(', ') : t('drawn'), true);
   }
@@ -543,11 +561,11 @@
     return L.imageOverlay(cv.toDataURL(), [[P.lat(g.y0), P.lon(g.x0)], [P.lat(g.y0 + H * k * g.c), P.lon(g.x0 + W * k * g.c)]], { interactive: false });
   }
   function select(x, keep) {
-    const f = x.field || x, isW = !!x.field, changed = S.sel !== x;
+    const f = fieldOf(x), isW = isWork(x), changed = S.sel !== x;
     S.sel = x;
     if (changed || !keep) draw();
     layers.o.clearLayers();
-    const ws = isW ? [x] : S.works.filter(w => w.field === f && !w.off), ok = ws.filter(w => w.width);
+    const ws = isW ? [x] : S.works.filter(w => (x === f ? w.field === f : groupOf(w) === x) && !w.off), ok = ws.filter(w => w.width);
     let c = null;
     if (ok.length) { c = cover(f, ok); layers.o.addLayer(overlay(c, f)); }
     for (const w of ws) {
@@ -563,14 +581,17 @@
     if (changed && !keep) fit([f]);
   }
   function card(x, c, ws) {
-    const f = x.field || x, isW = !!x.field, box = $('#card'), cell = (a, b, col) => h('div', {}, h('dt', {}, col && h('i', { cls: 'dot', style: 'background:' + col }), a), h('dd', {}, b)), u = t('ha');
+    const f = fieldOf(x), isW = isWork(x), box = $('#card'), cell = (a, b, col) => h('div', {}, h('dt', {}, col && h('i', { cls: 'dot', style: 'background:' + col }), a), h('dd', {}, b)), u = t('ha');
     box.hidden = false;
     const D = sum(ws, w => w.dist), T = sum(ws, w => w.dur);
+    const mine = isW ? [x] : ws, pickTag = (kind, cur) => mine.length ? h('label', {}, t(kind) + ' ', tagBox(kind, cur || '', v => setTag(x, mine, kind, v))) : '';
+    const both = x === f ? [] : [pickTag('op', x.op), pickTag('crop', x.crop)];
     box.replaceChildren(h('button', { cls: 'x', 'aria-label': t('close'), onclick: () => { S.sel = null; layers.o.clearLayers(); box.hidden = true; draw(); } }, '×'),
       h('h2', {}, isW ? fname(f) + ' · ' + x.unit.name : fname(f)),
       h('div', { cls: 'sub', style: 'color:var(--mut)' }, isW ? dt(x.t0) + ' – ' + dt(x.t1) + (x.tr ? ' · ' + x.tr : '') : [...new Set(ws.map(w => w.unit.name))].join(', ')),
       h('dl', {}, c && cell(t('done'), ha(c.covered) + ' ' + u + ' · ' + pct(c.covered, f.area), 'var(--ok)'), c && cell(t('overlap'), ha(c.overlap) + ' ' + u, 'var(--over)'), c && cell(t('gap'), ha(c.gap) + ' ' + u, 'var(--gap)'), c && cell(t('rest'), ha(c.rest) + ' ' + u, 'var(--rest)'),
         cell(t('dist'), nf(D / 1000, 1) + ' ' + t('km')), cell(t('time'), nf(T / HOUR, 1) + ' ' + t('h')), cell(t('avg'), nf(T ? D / T * 3.6 : 0, 1) + ' ' + t('kmh')), c && cell(t('perf'), nf(perf(ws), 1) + ' ' + t('hah'))),
+      both.length ? h('div', { cls: 'act' }, both) : '',
       isW ? h('div', { cls: 'act' }, h('label', {}, t('width') + ' ', h('input', { type: 'number', min: 0, step: '0.1', value: x.width || '', onchange: e => setWidth(x.unit, 'width', e.target.value) })),
         h('label', {}, t('shift') + ' ', h('input', { type: 'number', step: '0.1', value: x.offset || 0, onchange: e => setWidth(x.unit, 'offset', e.target.value) })),
         h('button', { onclick: async () => { x.off = !x.off; x.at = Date.now(); touched(); await view(); if (S.sel) card(x, c, ws); } }, t(x.off ? 'back' : 'skip')), guessed(x) && h('span', { style: 'color:var(--mut)' }, t('guessH')))
@@ -578,6 +599,26 @@
           h('button', { onclick: () => startEdit(f) }, t('editF')), h('button', { onclick: () => dropField(f) }, t('delF')), h('span', { style: 'color:var(--mut)' }, ha(f.area) + ' ' + t('ha') + '. ' + t('ownH')))
         : f.auto ? h('div', { cls: 'act' }, h('label', {}, t('name') + ' ', h('input', { value: f.name, maxlength: 60, onchange: e => { f.name = e.target.value.trim() || f.name; f.auto.at = Date.now(); touched(); draw(); card(x, c, ws); } })),
           h('button', { onclick: () => { HA.db.reject(B, f, Date.now()); S.pickF.delete(f.id); touched(); view(); } }, t('notField')), h('button', { onclick: () => startEdit(f) }, t('editF')), h('span', { style: 'color:var(--mut)' }, t('autoH'))) : '');
+  }
+
+  /* Список с возможностью вписать своё; уже вписанное раньше предлагается снова */
+  function tagBox(kind, cur, set) {
+    const used = [...B.works.values()].map(w => w[kind]).filter(Boolean), all = [...new Set([...HA.tags(kind), ...used, cur])].filter(Boolean);
+    const box = h('select', { 'aria-label': t(kind), onchange: () => {
+      if (box.value !== '\n') return set(box.value);
+      const i = h('input', { maxlength: 60, 'aria-label': t(kind), onchange: () => set(HA.tagKey(kind, i.value)) }); box.replaceWith(i); i.focus();
+    } }, h('option', { value: '' }, t(kind === 'op' ? 'unset' : 'unsetC')), all.map(v => h('option', { value: v }, HA.tag(kind, v))), h('option', { value: '\n' }, t('otherT')));
+    box.value = cur; return box;
+  }
+  /* Вид: у выбранных работ и у работ той же машины за период, где он не указан. Культура: у всех работ этой группы и у работ поля без культуры. */
+  async function setTag(x, mine, kind, v) {
+    if (S.busy) return;
+    const now = Date.now(), f = fieldOf(x), was = isWork(x) ? groupOf(x) : x, more = !v ? [] : kind === 'op' ? (isWork(x) ? S.works.filter(w => w !== x && w.unit === x.unit && !w.op) : []) : S.works.filter(w => w.field === f && (!w.crop || groupOf(w) === was));
+    const all = new Set([...(kind === 'crop' && !v ? S.works.filter(w => groupOf(w) === was) : mine), ...more]);
+    for (const w of all) { if (kind === 'op') { w.mop = v; w.op = v; } else w.crop = v || null; w.at = now; }
+    touched(); if (!isWork(x)) S.sel = null; await view();
+    const to = isWork(x) ? x : groupOf(mine[0]); if (to && !isWork(x)) S.open.add('field' + to.key); if (to) select(to, true); draw();
+    if (kind === 'op' && more.length) note(t('alsoOp') + ' ' + more.length + '.', true);
   }
 
   /* ---------- настройки и Excel ---------- */
@@ -605,10 +646,10 @@
     const H = 1e4, u = ', ' + t('ha'), ws = live(), fs = [...S.total].filter(x => x[1]), by = new Map();
     for (const w of ws) by.has(w.unit) ? by.get(w.unit).push(w) : by.set(w.unit, [w]);
     const sheets = [
-      { name: t('byField'), widths: [30], rows: [[t('field'), t('area'), t('done') + u, t('pct'), t('overlap') + u, t('gap') + u, t('rest') + u], ...fs.map(([f, r]) => [fname(f), f.area / H, r.covered / H, r.covered / f.area * 100, r.overlap / H, r.gap / H, r.rest / H])] },
+      { name: t('byField'), widths: [30, 20, 18], rows: [[t('field'), t('op'), t('crop'), t('area'), t('done') + u, t('pct'), t('overlap') + u, t('gap') + u, t('rest') + u], ...fs.map(([{ field: f, op, crop }, r]) => [fname(f), HA.tag('op', op), HA.tag('crop', crop), f.area / H, r.covered / H, r.covered / f.area * 100, r.overlap / H, r.gap / H, r.rest / H])] },
       { name: t('byUnit'), widths: [30], rows: [[t('unit'), t('done') + u, t('time') + ', ' + t('h'), t('dist') + ', ' + t('km'), t('perf') + ', ' + t('hah')], ...[...by].map(([k, a]) => [k.name, workHa(a) / H, hours(a), kms(a), perf(a)])] },
-      { name: t('works'), widths: [30, 24, 18, 18, 24], rows: [[t('field'), t('unit'), t('begin'), t('end'), t('width'), t('done') + u, t('pct'), t('overlap') + u, t('gap') + u, t('time') + ', ' + t('h'), t('dist') + ', ' + t('km'), t('avg') + ', ' + t('kmh')],
-        ...ws.map(w => [fname(w.field), w.unit.name, dt(w.t0, { dateStyle: 'short', timeStyle: 'short' }), dt(w.t1, { dateStyle: 'short', timeStyle: 'short' }), w.width || t('needW'), w.res && w.res.covered / H, w.res && w.res.covered / w.field.area * 100, w.res && w.res.overlap / H, w.res && w.res.gap / H, w.dur / HOUR, w.dist / 1000, w.dist / w.dur * 3.6])] }
+      { name: t('works'), widths: [30, 24, 20, 18, 18, 18, 24], rows: [[t('field'), t('unit'), t('op'), t('crop'), t('begin'), t('end'), t('width'), t('done') + u, t('pct'), t('overlap') + u, t('gap') + u, t('time') + ', ' + t('h'), t('dist') + ', ' + t('km'), t('avg') + ', ' + t('kmh')],
+        ...ws.map(w => [fname(w.field), w.unit.name, HA.tag('op', w.op), HA.tag('crop', w.crop), dt(w.t0, { dateStyle: 'short', timeStyle: 'short' }), dt(w.t1, { dateStyle: 'short', timeStyle: 'short' }), w.width || t('needW'), w.res && w.res.covered / H, w.res && w.res.covered / w.field.area * 100, w.res && w.res.overlap / H, w.res && w.res.gap / H, w.dur / HOUR, w.dist / 1000, w.dist / w.dur * 3.6])] }
     ];
     saveFile(`hectares_${S.from}_${S.to}.xlsx`, HA.xlsx(sheets));
   }

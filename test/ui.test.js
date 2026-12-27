@@ -11,7 +11,7 @@ function fakeSdk() {
   let loaded = [];
   const svc = {
     'core/search_items': p => ({ items: p.spec.itemsType === 'avl_unit' ? [{ id: 5, nm: 'Test <b>unit</b>', flds: {}, sens: { 1: { id: 1, n: 'Work' } } }]
-      : [{ id: 9, nm: 'Res', zl: { 1: { id: 1, n: 'A', t: 2 }, 2: { id: 2, n: 'line', t: 1 } }, trlrs: { 3: { id: 3, n: 'Plug', jp: { Width: '10', Deviation: '0' } } } }] }),
+      : [{ id: 9, nm: 'Res', zl: { 1: { id: 1, n: 'A', t: 2 }, 2: { id: 2, n: 'line', t: 1 } }, trlrs: { 3: { id: 3, n: 'Plug', jp: { Width: '10', Deviation: '0', Operation: 'Посев' } } } }] }),
     'resource/get_zone_data': p => p.col.map(id => ({ id, n: 'Zone A', t: 2, p: [[0, 0], [300, 0], [300, 1000], [0, 1000]].map(q => ({ x: x(q[0]), y: y(q[1]), r: 0 })) })),
     'resource/get_trailer_bindings': () => ({ 3: [{ t: t0 - 86400 * 30, u: 5 }] }),
     'messages/load_interval': p => { loaded = msgs.filter(m => m.t >= p.timeFrom && m.t <= p.timeTo); return { count: loaded.length, messages: loaded }; },
@@ -39,6 +39,15 @@ test('вход из Wialon Local и расчёт', async () => {
     await p.click('#banner button'); A.equal(await p.isVisible('#banner'), false);
     await p.click('#cfg'); await p.locator('dialog label', { hasText: 'Показывать шапку' }).locator('input').check(); await p.locator('dialog input[type=number]').nth(1).fill('30'); await p.click('dialog button.go');
     A.equal(await p.isVisible('dialog'), false); A.equal(await p.isVisible('#banner'), true); A.equal(await p.evaluate(() => JSON.parse(localStorage['ha.opt']).maxSpeed), 30);
+    /* вид работы берётся из прицепа, культура выбирается и переживает пересчёт */
+    A.match(await p.innerText('.item >> nth=0'), /Посев/); await p.selectOption('#card select >> nth=1', 'cotton'); await p.waitForFunction(() => /Хлопок/.test(document.querySelector('.item').innerText));
+    await p.click('#go'); await p.waitForFunction(() => !document.querySelector('#xls').disabled && document.querySelector('#prog').hidden); A.match(await p.innerText('.item >> nth=0'), /Посев · Хлопок/);
+    /* нарисованное поле: контур, название, площадь, удаление */
+    await p.click('#card .x'); const mb = await p.locator('#map').boundingBox(), fields = () => p.locator('.item b').allInnerTexts();
+    const n0 = (await fields()).length; await p.click('#draw'); await p.fill('#pen input', 'Моё');
+    for (const [x, y] of [[.2, .25], [.8, .25], [.8, .9], [.2, .9], [.2, .25]]) { await p.mouse.click(mb.x + mb.width * x, mb.y + mb.height * y); }
+    await p.locator('.vx.mid').first().waitFor(); A.match(await p.innerText('#pen b'), /[1-9]/); await p.click('#pen .go'); await p.waitForSelector('#card h2:has-text("Моё")'); A.match(await p.innerText('#msg'), /пересекается/);
+    await p.click('#go'); await p.waitForFunction(() => /Моё/.test(document.querySelector('#list').innerText)); await p.click('.item:has-text("Моё")'); await p.click('text=Удалить поле'); await p.click('dialog .go'); await p.waitForFunction(() => !/Моё/.test(document.querySelector('#list').innerText)); A.equal((await fields()).length >= 1 && n0 >= 1, true);
     /* при смене языка кнопки и карта остаются на местах */
     const at = () => p.evaluate(() => [...document.querySelectorAll('header button, header input, #tabs button, #map')].map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); })), ru = await at();
     for (const [l, word] of [['az', 'Hesabla'], ['en', 'Calculate'], ['ru', 'Рассчитать']]) { await p.click(`[data-l=${l}]`); A.equal(await p.innerText('#go'), word); A.deepEqual(await at(), ru, 'раскладка ' + l); }

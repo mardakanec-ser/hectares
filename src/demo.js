@@ -13,7 +13,7 @@
     ];
     const zones = F.filter(f => !f.free).map((f, i) => ({ rid: 1, resource: 'Демо', id: i + 1, name: f.name, type: 2,
       points: [[0, 0], [f.w, -20], [f.w + 15, f.h], [30, f.h - 30]].map(([x, y]) => { const q = rot(x, y, f.a); return { lat: P.lat(q[1] + f.y), lon: P.lon(q[0] + f.x), r: 0 }; }) }));
-    const units = [{ id: 11, name: 'Трактор 01', width: 12, offset: 0, sensors: [] }, { id: 12, name: 'Трактор 02', width: 9, offset: 0, sensors: [] }, { id: 13, name: 'Опрыскиватель 03', width: null, offset: 0, sensors: [] }];
+    const units = [{ id: 11, name: 'Трактор 01', op: 'sow', width: 12, offset: 0, sensors: [] }, { id: 12, name: 'Трактор 02', op: 'plow', width: 9, offset: 0, sensors: [] }, { id: 13, name: 'Опрыскиватель 03', op: 'spray', width: null, offset: 0, sensors: [] }];
     const now = new Date(), day0 = d => new Date(now.getFullYear(), now.getMonth(), now.getDate() - d, 7, 30).getTime() / 1000;
     /* день назад, объект, поле, шаг между проходами, доля поля от/до, скорость м/с, пропущенный проход */
     const plan = [[4, 11, 0, 11.6, 0, 0.55, 2.6, 12], [3, 11, 0, 11.6, 0.55, 1, 2.6, -1], [3, 12, 1, 8.4, 0, 1, 2.4, 20], [2, 12, 2, 9.6, 0, 0.7, 2.5, -1], [2, 11, 3, 11.7, 0, 1, 2.7, 31], [1, 13, 3, 24, 0, 1, 3.6, -1], [1, 12, 4, 8.7, 0, 0.8, 2.3, 9], [4, 13, 5, 23.6, 0, 1, 3.4, -1]];

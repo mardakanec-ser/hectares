@@ -4,6 +4,7 @@
   const FORMAT = 'hectares-db', VERSION = 1;
   const num = (v, what) => { if (typeof v !== 'number' || !isFinite(v)) throw new Error('bad ' + what); return v; };
   const opt = v => typeof v === 'number' && isFinite(v) ? v : null;
+  const text = v => typeof v === 'string' ? v.slice(0, 60) : null;
   const empty = host => ({ host, works: new Map(), dead: new Map(), units: new Map(), fields: new Map(), opt: null });
   const clash = (a, b) => a.u === b.u && a.fid === b.fid && a.t0 < b.t1 && b.t0 < a.t1;
 
@@ -43,7 +44,7 @@
       format: FORMAT, version: VERSION, host: db.host, saved: Date.now(), opt: db.opt,
       units: [...db.units].map(([id, u]) => ({ id, name: u.name, manual: u.manual || null, at: u.at || 0 })),
       fields: [...db.fields].filter(([k, f]) => used.has(k) || f.auto || f.own).map(([key, f]) => ({ key, id: f.id, name: f.name, ll: f.ll, auto: f.auto, own: f.own })),
-      works: [...db.works.values()].map(w => ({ u: w.u, fk: w.fk, fid: w.fid, day: w.day, t0: w.t0, t1: w.t1, dur: w.dur, dist: w.dist, max: w.max, width: w.width, offset: w.offset, mw: w.mw, mo: w.mo, aw: w.aw, ao: w.ao, ew: w.ew, tr: w.tr || null, off: w.off ? 1 : 0, res: w.res, gapHa: w.gapHa, at: w.at, seg: packSeg(w) })),
+      works: [...db.works.values()].map(w => ({ u: w.u, fk: w.fk, fid: w.fid, day: w.day, t0: w.t0, t1: w.t1, dur: w.dur, dist: w.dist, max: w.max, width: w.width, offset: w.offset, mw: w.mw, mo: w.mo, aw: w.aw, ao: w.ao, ew: w.ew, mop: w.mop ?? null, aop: w.aop || null, crop: w.crop || null, tr: w.tr || null, off: w.off ? 1 : 0, res: w.res, gapHa: w.gapHa, at: w.at, seg: packSeg(w) })),
       dead: [...db.dead]
     };
   }
@@ -62,7 +63,8 @@
     }
     for (const w of j.works) {
       if (!db.fields.has(w.fk) || !db.units.has(w.u)) throw new Error('link');
-      const x = { u: w.u, fk: w.fk, fid: String(w.fid), tr: w.tr ? String(w.tr) : null, off: !!w.off, res: null, width: opt(w.width), offset: opt(w.offset) || 0, mw: opt(w.mw), mo: opt(w.mo), aw: opt(w.aw), ao: opt(w.ao), ew: opt(w.ew), gapHa: opt(w.gapHa) };
+      const x = { u: w.u, fk: w.fk, fid: String(w.fid), tr: w.tr ? String(w.tr) : null, off: !!w.off, res: null, width: opt(w.width), offset: opt(w.offset) || 0, mw: opt(w.mw), mo: opt(w.mo), aw: opt(w.aw), ao: opt(w.ao), ew: opt(w.ew), gapHa: opt(w.gapHa), mop: text(w.mop), aop: text(w.aop), crop: text(w.crop) };
+      x.op = x.mop ?? x.aop ?? '';
       for (const k of ['day', 't0', 't1', 'dur', 'dist', 'max', 'at']) x[k] = num(w[k], k);
       if (w.res && x.width) x.res = { covered: num(w.res.covered, 'res'), overlap: num(w.res.overlap, 'res'), gap: num(w.res.gap, 'res'), rest: num(w.res.rest, 'res') };
       Object.assign(x, unpackSeg(w.seg));
@@ -138,7 +140,7 @@
     for (const w of works) {
       if (kept.some(e => clash(e, w))) continue;
       const e = gone.find(x => clash(x, w));
-      if (e) { w.off = e.off; w.mw = e.mw; w.mo = e.mo; }
+      if (e) { w.off = e.off; w.mw = e.mw; w.mo = e.mo; w.mop = e.mop ?? null; w.crop = e.crop || null; }
       w.at = now; db.dead.delete(id(w)); out.push(put(db, w));
     }
     for (const e of gone) if (!db.works.has(id(e))) db.dead.set(id(e), now);

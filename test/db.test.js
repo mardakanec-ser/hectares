@@ -63,3 +63,8 @@ test('у нарисованного поля остаётся поздний к�
 test('удалённое нарисованное поле не возвращается из старого файла', async () => {
   const p = own(0, 'a', 5), d = withPlot(p), old = await D.toBlob(d); D.reject(d, p, 500); D.merge(d, await D.fromBlob(old)); A.equal(d.works.size, 0); A.equal(d.fields.get(p.key).own.off, true);
 });
+test('вид работы и культура: файл, пересчёт и старая база без них', async () => {
+  const d = base(); D.put(d, work(T, { aop: 'sow', mop: 'plow', crop: 'cotton' })); D.put(d, work(T + 9000, { aop: 'sow' })); D.put(d, work(T + 20000));
+  const e = await D.fromBlob(await D.toBlob(d)), w = [...e.works.values()]; A.deepEqual(w.map(x => x.op), ['plow', 'sow', '']); A.equal(w[0].crop, 'cotton'); A.equal(w[2].crop, null);
+  D.replace(e, 5, new Set([f.id]), T - 9000, T + 5000, hours(T, T + 3600), [work(T + 60)], 300); const x = [...e.works.values()].find(q => q.at === 300); A.equal(x.mop, 'plow'); A.equal(x.crop, 'cotton');
+});
