@@ -66,6 +66,7 @@
     en: ['English', '<path fill="#012169" d="M0 0h24v16H0z"/><path stroke="#fff" stroke-width="3.2" d="m0 0 24 16M24 0 0 16"/><path stroke="#c8102e" stroke-width="1.2" d="m0 0 24 16M24 0 0 16"/><path stroke="#fff" stroke-width="5.2" d="M12 0v16M0 8h24"/><path stroke="#c8102e" stroke-width="3" d="M12 0v16M0 8h24"/>']
   };
   const ICONS = {
+    down: '<path d="m6 9 6 6 6-6"/>', up: '<path d="m6 15 6-6 6 6"/>',
     pen: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4"/>',
     sheet: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 12l6 6M15 12l-6 6"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3.1 14H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1A2 2 0 1 1 7 4.2l.1.1A1.7 1.7 0 0 0 10 3.1V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1A2 2 0 1 1 19.8 7l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'
@@ -468,7 +469,7 @@
   /* ---------- карта ---------- */
   function mapInit() {
     if (map) map.remove();
-    map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([40.2, 48.2], 8);
+    map = L.map('map', { zoomControl: false, preferCanvas: true, zoomSnap: 0.5 }).setView([40.2, 48.2], 8);
     L.control.zoom({ position: 'topright' }).addTo(map); L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map);
     const base = {
       [t('sat')]: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 18, attribution: '© Esri, Maxar' }),
@@ -582,10 +583,13 @@
     const f = fieldOf(x), isW = isWork(x), box = $('#card'), cell = (a, b, col) => h('div', {}, h('dt', {}, col && h('i', { cls: 'dot', style: 'background:' + col }), a), h('dd', {}, b)), u = t('ha');
     box.hidden = false;
     const D = sum(ws, w => w.dist), T = sum(ws, w => w.dur);
+    /* Свёрнутая карточка: полоска с названием и гектарами. Выбор и трек остаются, состояние запоминается. */
+    const turn = h('button', { cls: 'turn', type: 'button', onclick: e => { e.stopPropagation(); fold(!box.classList.contains('min')); } }), fold = v => { store.set('cardMin', v); box.classList.toggle('min', v); turn.replaceChildren(icon(v ? 'up' : 'down'), fix([v ? 'unfold' : 'fold', v ? 'fold' : 'unfold'])); turn.setAttribute('aria-expanded', String(!v)); turn.title = t(v ? 'unfold' : 'fold'); turn.setAttribute('aria-label', turn.title); };
+    fold(store.get('cardMin', false)); box.onclick = e => { if (box.classList.contains('min') && !e.target.closest('button')) fold(false); };
     const mine = isW ? [x] : ws, pickTag = (kind, cur) => mine.length ? h('label', {}, t(kind) + ' ', tagBox(kind, cur || '', v => setTag(x, mine, kind, v))) : '';
     const both = x === f ? [] : [pickTag('op', x.op), pickTag('crop', x.crop)];
-    box.replaceChildren(h('button', { cls: 'x', 'aria-label': t('close'), onclick: () => { S.sel = null; layers.o.clearLayers(); box.hidden = true; draw(); } }, '×'),
-      h('h2', {}, isW ? fname(f) + ' · ' + x.unit.name : fname(f)),
+    box.replaceChildren(h('button', { cls: 'x', 'aria-label': t('close'), onclick: () => { S.sel = null; layers.o.clearLayers(); box.hidden = true; draw(); } }, '×'), turn,
+      h('h2', {}, isW ? fname(f) + ' · ' + x.unit.name : fname(f), c && h('span', { cls: 'sum' }, ha(c.covered) + ' ' + u)),
       h('div', { cls: 'sub', style: 'color:var(--mut)' }, isW ? dt(x.t0) + ' – ' + dt(x.t1) + (x.tr ? ' · ' + x.tr : '') : [...new Set(ws.map(w => w.unit.name))].join(', ')),
       h('dl', {}, c && cell(t('done'), ha(c.covered) + ' ' + u + ' · ' + pct(c.covered, f.area), 'var(--ok)'), c && cell(t('overlap'), ha(c.overlap) + ' ' + u, 'var(--over)'), c && cell(t('gap'), ha(c.gap) + ' ' + u, 'var(--gap)'), c && cell(t('rest'), ha(c.rest) + ' ' + u, 'var(--rest)'),
         cell(t('dist'), nf(D / 1000, 1) + ' ' + t('km')), cell(t('time'), nf(T / HOUR, 1) + ' ' + t('h')), cell(t('avg'), nf(T ? D / T * 3.6 : 0, 1) + ' ' + t('kmh')), c && cell(t('perf'), nf(perf(ws), 1) + ' ' + t('hah'))),

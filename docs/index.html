@@ -830,6 +830,16 @@ header .langs{margin-left:4px}
 .vx.first::after{inset:3px;background:var(--brand)}
 .vx.mid::after{inset:8px;border-width:2px;opacity:.75}
 #card select{height:32px;padding:0 6px;max-width:190px}
+#card h2{padding-right:170px}
+#card .sum{display:none}
+#card .turn{position:absolute;right:40px;top:8px;height:28px;padding:0 8px;display:inline-flex;align-items:center;gap:4px;font-size:13px}
+#card .turn svg{width:16px;height:16px}
+#card.min{cursor:pointer;padding:10px 14px}
+#card.min>:not(h2,.turn,.x){display:none}
+#card.min h2{margin:0;line-height:24px;display:flex;gap:14px;white-space:nowrap}
+#card.min h2 .sum{display:inline;color:var(--act);flex:none}
+#card{max-height:calc(100% - 38px);overflow:auto}
+@media(max-width:860px){#card{z-index:1001}#card .turn .fix{display:none}#card h2{padding-right:70px}#card.min h2{gap:10px;white-space:normal}}
 </style></head>
 <body><div id="app" style="display:contents"></div>
 <script>/* @preserve
@@ -1460,6 +1470,7 @@ header .langs{margin-left:4px}
     draw: ['Нарисовать поле', 'Sahə çək'], dHint: ['Ставьте точки по краю поля. Чтобы замкнуть контур, нажмите на первую точку.', 'Sahənin kənarı boyunca nöqtələr qoyun. Konturu bağlamaq üçün birinci nöqtəyə basın.'], dEdit: ['Тяните точки, чтобы поправить контур. Правый клик по точке удаляет её.', 'Konturu düzəltmək üçün nöqtələri çəkin. Nöqtəyə sağ klik onu silir.'], dCross: ['Линии контура пересекаются, поправьте точки.', 'Kontur xətləri kəsişir, nöqtələri düzəldin.'],
     undo: ['Шаг назад', 'Geri al'], editF: ['Изменить контур', 'Konturu dəyiş'], delF: ['Удалить поле', 'Sahəni sil'], delQ: ['Удалить поле и все посчитанные на нём работы?', 'Sahə və onun üzrə hesablanmış bütün işlər silinsin?'], drawn: ['Поле сохранено. Нажмите «Рассчитать», чтобы посчитать на нём гектары.', 'Sahə saxlanıldı. Hektarları hesablamaq üçün «Hesabla» düyməsini basın.'], drawnX: ['Поле сохранено, но оно пересекается с другим, и общая площадь войдёт в итог дважды:', 'Sahə saxlanıldı, amma başqa sahə ilə kəsişir və ortaq hissə cəmdə iki dəfə sayılacaq:'], ownH: ['Поле нарисовано здесь и хранится в базе, в Wialon не записано.', 'Sahə burada çəkilib və bazada saxlanılır, Wialon-a yazılmayıb.'],
     op: ['Вид работы', 'İş növü'], crop: ['Культура', 'Bitki'], unset: ['не указан', 'göstərilməyib'], unsetC: ['не указана', 'göstərilməyib'], otherT: ['Другое…', 'Başqa…'], byOp: ['По видам', 'Növlər üzrə'], noOp: ['Вид не указан', 'Növ göstərilməyib'], alsoOp: ['Вид работы проставлен и другим работам этой машины, где он не был указан:', 'İş növü bu texnikanın növü göstərilməyən digər işlərinə də yazıldı:'],
+    fold: ['Свернуть', 'Yığ'], unfold: ['Развернуть', 'Aç'],
     save: ['Сохранить', 'Yadda saxla'], cancel: ['Отмена', 'Ləğv et'], recalc: ['Настройки изменены, нажмите «Рассчитать».', 'Parametrlər dəyişdi, «Hesabla» düyməsini basın.'],
     login: ['Подсчёт обработанных гектаров по геозонам Wialon', 'Wialon geozonaları üzrə hektar hesabı'], server: ['Адрес сервера Wialon', 'Wialon serverinin ünvanı'], token: ['Токен (если есть)', 'Token (varsa)'], enter: ['Войти', 'Daxil ol'], viaW: ['Войти через Wialon', 'Wialon ilə daxil ol'], demo: ['Демо', 'Demo'], demoB: ['Демо-данные: поля и техника вымышлены', 'Demo məlumat: sahələr və texnika uydurmadır'],
     loading: ['Загружаю технику и геозоны…', 'Texnika və geozonalar yüklənir…'], noZones: ['Нет доступных геозон-полигонов. Поле можно нарисовать на карте.', 'Əlçatan poliqon geozona yoxdur. Sahəni xəritədə çəkmək olar.'], failU: ['Не загружены данные', 'Məlumat yüklənmədi'], noSens: ['Датчик работы не найден, посчитано по движению', 'İş sensoru tapılmadı, hərəkətə görə hesablandı'],
@@ -1488,6 +1499,7 @@ header .langs{margin-left:4px}
     draw: 'Draw a field', dHint: 'Place points along the field edge. Click the first point to close the contour.', dEdit: 'Drag the points to adjust the contour. Right-click a point to remove it.', dCross: 'The contour lines cross, please move the points.', undo: 'Undo', editF: 'Edit contour', delF: 'Delete field', delQ: 'Delete the field and all works calculated on it?',
     drawn: 'Field saved. Press “Calculate” to count hectares on it.', drawnX: 'Field saved, but it overlaps another one, so the shared area will be counted twice in the total:', ownH: 'This field was drawn here and is kept in the base. It is not written to Wialon.',
     op: 'Work type', crop: 'Crop', unset: 'not set', unsetC: 'not set', otherT: 'Other…', byOp: 'By type', noOp: 'Type not set', alsoOp: 'The type was also set for other works of this unit that had none:',
+    fold: 'Collapse', unfold: 'Expand',
     e1: 'the session has expired, open the app again', e4: 'invalid request', e5: 'the request failed', e6: 'unknown server error', e7: 'access denied', e8: 'wrong token or password', e1003: 'the server is busy with another request', e1004: 'too many messages, choose a shorter period', eAny: 'error', eLogin: 'Sign-in failed', eHost: 'Server does not respond. Check the address and whether it starts with http:// or https://:'
   };
   for (const n in D) D[n][2] = EN[n];
@@ -1792,6 +1804,7 @@ header .langs{margin-left:4px}
     en: ['English', '<path fill="#012169" d="M0 0h24v16H0z"/><path stroke="#fff" stroke-width="3.2" d="m0 0 24 16M24 0 0 16"/><path stroke="#c8102e" stroke-width="1.2" d="m0 0 24 16M24 0 0 16"/><path stroke="#fff" stroke-width="5.2" d="M12 0v16M0 8h24"/><path stroke="#c8102e" stroke-width="3" d="M12 0v16M0 8h24"/>']
   };
   const ICONS = {
+    down: '<path d="m6 9 6 6 6-6"/>', up: '<path d="m6 15 6-6 6 6"/>',
     pen: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4"/>',
     sheet: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 12l6 6M15 12l-6 6"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3.1 14H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1A2 2 0 1 1 7 4.2l.1.1A1.7 1.7 0 0 0 10 3.1V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1A2 2 0 1 1 19.8 7l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'
@@ -2194,7 +2207,7 @@ header .langs{margin-left:4px}
   /* ---------- карта ---------- */
   function mapInit() {
     if (map) map.remove();
-    map = L.map('map', { zoomControl: false, preferCanvas: true }).setView([40.2, 48.2], 8);
+    map = L.map('map', { zoomControl: false, preferCanvas: true, zoomSnap: 0.5 }).setView([40.2, 48.2], 8);
     L.control.zoom({ position: 'topright' }).addTo(map); L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map);
     const base = {
       [t('sat')]: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 18, attribution: '© Esri, Maxar' }),
@@ -2308,10 +2321,13 @@ header .langs{margin-left:4px}
     const f = fieldOf(x), isW = isWork(x), box = $('#card'), cell = (a, b, col) => h('div', {}, h('dt', {}, col && h('i', { cls: 'dot', style: 'background:' + col }), a), h('dd', {}, b)), u = t('ha');
     box.hidden = false;
     const D = sum(ws, w => w.dist), T = sum(ws, w => w.dur);
+    /* Свёрнутая карточка: полоска с названием и гектарами. Выбор и трек остаются, состояние запоминается. */
+    const turn = h('button', { cls: 'turn', type: 'button', onclick: e => { e.stopPropagation(); fold(!box.classList.contains('min')); } }), fold = v => { store.set('cardMin', v); box.classList.toggle('min', v); turn.replaceChildren(icon(v ? 'up' : 'down'), fix([v ? 'unfold' : 'fold', v ? 'fold' : 'unfold'])); turn.setAttribute('aria-expanded', String(!v)); turn.title = t(v ? 'unfold' : 'fold'); turn.setAttribute('aria-label', turn.title); };
+    fold(store.get('cardMin', false)); box.onclick = e => { if (box.classList.contains('min') && !e.target.closest('button')) fold(false); };
     const mine = isW ? [x] : ws, pickTag = (kind, cur) => mine.length ? h('label', {}, t(kind) + ' ', tagBox(kind, cur || '', v => setTag(x, mine, kind, v))) : '';
     const both = x === f ? [] : [pickTag('op', x.op), pickTag('crop', x.crop)];
-    box.replaceChildren(h('button', { cls: 'x', 'aria-label': t('close'), onclick: () => { S.sel = null; layers.o.clearLayers(); box.hidden = true; draw(); } }, '×'),
-      h('h2', {}, isW ? fname(f) + ' · ' + x.unit.name : fname(f)),
+    box.replaceChildren(h('button', { cls: 'x', 'aria-label': t('close'), onclick: () => { S.sel = null; layers.o.clearLayers(); box.hidden = true; draw(); } }, '×'), turn,
+      h('h2', {}, isW ? fname(f) + ' · ' + x.unit.name : fname(f), c && h('span', { cls: 'sum' }, ha(c.covered) + ' ' + u)),
       h('div', { cls: 'sub', style: 'color:var(--mut)' }, isW ? dt(x.t0) + ' – ' + dt(x.t1) + (x.tr ? ' · ' + x.tr : '') : [...new Set(ws.map(w => w.unit.name))].join(', ')),
       h('dl', {}, c && cell(t('done'), ha(c.covered) + ' ' + u + ' · ' + pct(c.covered, f.area), 'var(--ok)'), c && cell(t('overlap'), ha(c.overlap) + ' ' + u, 'var(--over)'), c && cell(t('gap'), ha(c.gap) + ' ' + u, 'var(--gap)'), c && cell(t('rest'), ha(c.rest) + ' ' + u, 'var(--rest)'),
         cell(t('dist'), nf(D / 1000, 1) + ' ' + t('km')), cell(t('time'), nf(T / HOUR, 1) + ' ' + t('h')), cell(t('avg'), nf(T ? D / T * 3.6 : 0, 1) + ' ' + t('kmh')), c && cell(t('perf'), nf(perf(ws), 1) + ' ' + t('hah'))),

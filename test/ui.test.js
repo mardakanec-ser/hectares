@@ -42,6 +42,9 @@ test('вход из Wialon Local и расчёт', async () => {
     /* вид работы берётся из прицепа, культура выбирается и переживает пересчёт */
     A.match(await p.innerText('.item >> nth=0'), /Посев/); await p.selectOption('#card select >> nth=1', 'cotton'); await p.waitForFunction(() => /Хлопок/.test(document.querySelector('.item').innerText));
     await p.click('#go'); await p.waitForFunction(() => !document.querySelector('#xls').disabled && document.querySelector('#prog').hidden); A.match(await p.innerText('.item >> nth=0'), /Посев · Хлопок/);
+    /* карточка сворачивается, выбор и трек остаются, у другой работы она тоже свёрнута */
+    await p.click('#card .turn'); A.equal(await p.isVisible('#card select >> nth=0'), false); A.match(await p.innerText('#card h2'), /Zone A[^]*га/); A.ok(await p.locator('.item.on').count());
+    await p.click('.item.sub'); A.equal(await p.isVisible('#card dl'), false); await p.click('#card h2'); A.equal(await p.isVisible('#card dl'), true);
     /* нарисованное поле: контур, название, площадь, удаление */
     await p.click('#card .x'); const mb = await p.locator('#map').boundingBox(), fields = () => p.locator('.item b').allInnerTexts();
     const n0 = (await fields()).length; await p.click('#draw'); await p.fill('#pen input', 'Моё');

@@ -161,3 +161,13 @@ header .langs{margin-left:4px}
 .vx.first::after{inset:3px;background:var(--brand)}
 .vx.mid::after{inset:8px;border-width:2px;opacity:.75}
 #card select{height:32px;padding:0 6px;max-width:190px}
+#card h2{padding-right:170px}
+#card .sum{display:none}
+#card .turn{position:absolute;right:40px;top:8px;height:28px;padding:0 8px;display:inline-flex;align-items:center;gap:4px;font-size:13px}
+#card .turn svg{width:16px;height:16px}
+#card.min{cursor:pointer;padding:10px 14px}
+#card.min>:not(h2,.turn,.x){display:none}
+#card.min h2{margin:0;line-height:24px;display:flex;gap:14px;white-space:nowrap}
+#card.min h2 .sum{display:inline;color:var(--act);flex:none}
+#card{max-height:calc(100% - 38px);overflow:auto}
+@media(max-width:860px){#card{z-index:1001}#card .turn .fix{display:none}#card h2{padding-right:70px}#card.min h2{gap:10px;white-space:normal}}
