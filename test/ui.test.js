@@ -37,11 +37,11 @@ test('вход из Wialon Local и расчёт', async () => {
     await p.click('.item'); A.equal(await p.locator('.item.sub b').innerText(), 'Test <b>unit</b>');
     /* настройки сохраняются, шапка скрывается и возвращается */
     await p.click('#banner button'); A.equal(await p.isVisible('#banner'), false);
-    await p.click('header button:has-text("Настройки")'); await p.locator('dialog label', { hasText: 'Показывать шапку' }).locator('input').check(); await p.locator('dialog input[type=number]').nth(1).fill('30'); await p.click('dialog button.go');
+    await p.click('#cfg'); await p.locator('dialog label', { hasText: 'Показывать шапку' }).locator('input').check(); await p.locator('dialog input[type=number]').nth(1).fill('30'); await p.click('dialog button.go');
     A.equal(await p.isVisible('dialog'), false); A.equal(await p.isVisible('#banner'), true); A.equal(await p.evaluate(() => JSON.parse(localStorage['ha.opt']).maxSpeed), 30);
     /* при смене языка кнопки и карта остаются на местах */
     const at = () => p.evaluate(() => [...document.querySelectorAll('header button, header input, #tabs button, #map')].map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); })), ru = await at();
-    for (const [l, word] of [['az', 'Hesabla'], ['en', 'Calculate'], ['ru', 'Посчитать']]) { await p.click(`[data-l=${l}]`); A.equal(await p.innerText('#go'), word); A.deepEqual(await at(), ru, 'раскладка ' + l); }
+    for (const [l, word] of [['az', 'Hesabla'], ['en', 'Calculate'], ['ru', 'Рассчитать']]) { await p.click(`[data-l=${l}]`); A.equal(await p.innerText('#go'), word); A.deepEqual(await at(), ru, 'раскладка ' + l); }
     /* круг: скачать, открыть в чистом браузере, загрузить дважды, пересчитать */
     const total = q => q.innerText('#kpi .big'), was = await total(p);
     await p.click('.item.sub'); await p.fill('#card input >> nth=0', '8'); await p.press('#card input >> nth=0', 'Enter'); await p.waitForFunction(w => document.querySelector('#kpi .big').innerText !== w, was);
@@ -55,7 +55,7 @@ test('вход из Wialon Local и расчёт', async () => {
     const c3 = await b.newContext(), y = await c3.newPage(); y.on('pageerror', e => errs.push(e.message)); await y.route('**/*', route);
     await y.goto('https://app.test/?sid=abc123&baseUrl=https%3A%2F%2Flocal.test'); await y.waitForSelector('#go');
     for (const re of [/новых 1, обновлено 0, без изменений 0/, /новых 0, обновлено 0, без изменений 1/]) { await y.click('#bB'); await pick(y, () => y.click('.base button >> nth=1')); await y.waitForFunction(r => new RegExp(r).test(document.querySelector('#msg').textContent), re.source); A.equal(await total(y), edited); }
-    await y.click('#go'); await y.waitForFunction(() => document.querySelector('#go').textContent === 'Посчитать' && document.querySelector('#prog').hidden); await y.waitForTimeout(300);
+    await y.click('#go'); await y.waitForFunction(() => document.querySelector('#go').textContent === 'Рассчитать' && document.querySelector('#prog').hidden); await y.waitForTimeout(300);
     A.equal(await total(y), edited, 'пересчёт не задваивает и сохраняет захват'); A.match(await y.innerText('#bB'), /: 1 /);
     await p.evaluate(() => localStorage.setItem('ha.opt', JSON.stringify({ sensor: 'work', at: 9e15 })));
     await p.goto('https://app.test/?sid=abc123&baseUrl=https%3A%2F%2Flocal.test'); await p.click('#go'); await p.waitForSelector('.item', { timeout: 30000 });

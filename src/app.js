@@ -59,6 +59,11 @@
     ru: ['Русский', '<path fill="#fff" d="M0 0h24v16H0z"/><path fill="#0039a6" d="M0 5.33h24V16H0z"/><path fill="#d52b1e" d="M0 10.67h24V16H0z"/>'],
     en: ['English', '<path fill="#012169" d="M0 0h24v16H0z"/><path stroke="#fff" stroke-width="3.2" d="m0 0 24 16M24 0 0 16"/><path stroke="#c8102e" stroke-width="1.2" d="m0 0 24 16M24 0 0 16"/><path stroke="#fff" stroke-width="5.2" d="M12 0v16M0 8h24"/><path stroke="#c8102e" stroke-width="3" d="M12 0v16M0 8h24"/>']
   };
+  const ICONS = {
+    sheet: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 12l6 6M15 12l-6 6"/>',
+    gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3.1 14H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1A2 2 0 1 1 7 4.2l.1.1A1.7 1.7 0 0 0 10 3.1V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1A2 2 0 1 1 19.8 7l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'
+  };
+  const icon = n => { const e = h('span', { cls: 'icon' }); e.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`; return e; };
   const langs = redraw => h('div', { cls: 'langs', role: 'group' }, Object.entries(FLAGS).map(([l, [name, svg]]) => {
     const b = h('button', { type: 'button', title: name, 'aria-label': name, 'data-l': l, 'aria-pressed': String(HA.lang() === l), onclick: () => { if (HA.lang() === l) return; HA.setLang(l); store.set('lang', l); redraw(); $(`[data-l=${l}]`).focus(); } });
     b.innerHTML = `<svg viewBox="0 0 24 16" aria-hidden="true">${svg}</svg>`; return b;
@@ -172,16 +177,17 @@
   function shell() {
     const per = ['today', 'yesterday', 'week', 'month'].map(p => h('button', { type: 'button', 'data-p': p, onclick: () => { setPeriod(p); head(); view(true); } }, fix(p)));
     $('#app').replaceChildren(
-      h('div', { id: 'banner', role: 'img', 'aria-label': 'Yollar', hidden: store.get('noBanner', false) }, h('span', { cls: 'logo' }),
+      h('div', { id: 'banner', role: 'img', 'aria-label': 'Yollar', hidden: store.get('noBanner', false) }, h('span', { cls: 'logo' }), api.demo && h('span', { cls: 'demo' }, t('demoB')),
         h('button', { title: t('hideB'), 'aria-label': t('hideB'), onclick: () => banner(false) }, '×')),
-      h('header', {}, h('h1', {}, fix('title')),
-        h('div', { cls: 'seg' }, per),
+      h('header', {}, h('div', { cls: 'grp' }, h('h1', {}, fix('title')),
+        h('div', { cls: 'seg' }, per)),
+        h('div', { cls: 'grp mid' }, h('div', { cls: 'dates' },
         h('input', { type: 'date', id: 'd0', 'aria-label': t('begin'), onchange: e => { S.from = e.target.value; S.period = ''; head(); view(true); } }),
-        h('input', { type: 'date', id: 'd1', 'aria-label': t('end'), onchange: e => { S.to = e.target.value; S.period = ''; head(); view(true); } }),
+        h('input', { type: 'date', id: 'd1', 'aria-label': t('end'), onchange: e => { S.to = e.target.value; S.period = ''; head(); view(true); } })),
         drop('U'), drop('F'),
-        h('button', { cls: 'go', id: 'go', onclick: () => api.offline ? login() : S.busy ? (S.stop = true) : run() }), h('span', { cls: 'sp' }),
-        baseMenu(),
-        h('button', { id: 'xls', onclick: excel }, t('excel')), h('button', { onclick: settings }, fix('settings')), langs(relang),
+        h('button', { cls: 'go', id: 'go', onclick: () => api.offline ? login() : S.busy ? (S.stop = true) : run() })),
+        h('div', { cls: 'grp' }, baseMenu(),
+        h('button', { id: 'xls', title: t('excel'), onclick: excel }, icon('sheet'), t('excel')), h('button', { id: 'cfg', cls: 'ico', title: t('settings'), 'aria-label': t('settings'), onclick: settings }, icon('gear')), langs(relang)),
         h('div', { id: 'prog', hidden: true }, h('i'))),
       h('div', { id: 'msg', hidden: true, role: 'status' }),
       h('main', {}, h('section', { id: 'side' }, h('div', { id: 'kpi', hidden: true }), h('div', { id: 'tabs', hidden: true }), h('div', { id: 'list' })),
@@ -468,7 +474,7 @@
     for (const f of S.fields) {
       if ((S.pickF.size && !S.pickF.has(f.id)) || (!f.live && !has.has(f))) continue;
       const r = has.get(f), on = S.sel && (S.sel === f || S.sel.field === f);
-      const p = L.polygon(f.ll, { dashArray: f.auto ? '7 6' : null, color: on ? '#fff' : f.auto ? '#ffd24a' : r ? '#37d07c' : '#dfe8e0', weight: on ? 3 : 2, fillColor: '#1b7f46', fillOpacity: on || !r ? 0.04 : 0.15 + 0.45 * Math.min(1, r.covered / f.area) });
+      const p = L.polygon(f.ll, { dashArray: f.auto ? '7 6' : null, color: on ? '#fff' : f.auto ? '#ffd24a' : r ? '#8dc63f' : '#dfe8e0', weight: on ? 3 : 2, fillColor: '#5e9a2a', fillOpacity: on || !r ? 0.04 : 0.15 + 0.45 * Math.min(1, r.covered / f.area) });
       p.bindTooltip(h('span', {}, fname(f) + (r ? ' · ' + pct(r.covered, f.area) : '')), { permanent: S.fields.length <= 60, direction: 'center', className: 'lbl' });
       p.on('click', () => { if (has.has(f)) { S.open.add('field' + f.key); select(f); } });
       layers.f.addLayer(p);
