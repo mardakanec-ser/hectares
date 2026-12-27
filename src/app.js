@@ -47,10 +47,11 @@
     };
     const b = h('button', { cls: 'go' }, t('viaW'));
     token.addEventListener('input', () => { b.textContent = token.value.trim() ? t('enter') : t('viaW'); });
-    $('#app').replaceChildren(h('form', { id: 'login', onsubmit: go }, h('div', { cls: 'pic', role: 'img', 'aria-label': 'Yollar' }, h('span', { cls: 'logo' })), h('h1', {}, t('title')), h('p', {}, t('login')),
+    const lang = langBtn(() => login()); lang.className = 'lang';
+    $('#app').replaceChildren(h('div', { id: 'gate' }, h('form', { id: 'login', onsubmit: go }, h('span', { cls: 'logo', role: 'img', 'aria-label': 'Yollar' }), lang, h('h1', {}, t('title')), h('p', {}, t('login')),
       h('label', {}, t('server'), host), h('label', {}, t('token'), token),
-      h('div', { cls: 'act' }, b, h('button', { type: 'button', onclick: () => openFile(async f => { const d = await HA.db.fromBlob(f); start(async () => offline(d.host), d); }) }, t('dbOpen')), h('button', { type: 'button', onclick: () => start(async () => HA.demo()) }, t('demo')), langBtn(() => login())),
-      err && h('div', { cls: 'err', role: 'alert' }, err)));
+      h('div', { cls: 'act' }, b, h('button', { type: 'button', onclick: () => openFile(async f => { const d = await HA.db.fromBlob(f); start(async () => offline(d.host), d); }) }, t('dbOpen')), h('button', { type: 'button', onclick: () => start(async () => HA.demo()) }, t('demo'))),
+      err && h('div', { cls: 'err', role: 'alert' }, err))));
   }
   const langBtn = redraw => h('button', { type: 'button', onclick: () => { const l = HA.locale() === 'az-AZ' ? 'ru' : 'az'; HA.setLang(l); store.set('lang', l); document.documentElement.lang = l; redraw(); } }, HA.locale() === 'az-AZ' ? 'RU' : 'AZ');
 
@@ -58,7 +59,7 @@
   const offline = host => ({ offline: true, demo: host === 'demo', user: '', host, units: async () => [], zones: async () => [] });
 
   async function start(make, file) {
-    $('#app').replaceChildren(h('div', { id: 'login' }, t('loading')));
+    $('#app').replaceChildren(h('div', { id: 'gate' }, h('div', { id: 'login' }, h('span', { cls: 'logo', role: 'img', 'aria-label': 'Yollar' }), t('loading'))));
     try {
       api = await make();
       S = fresh();
@@ -430,7 +431,11 @@
     };
     if (api.tile) { const W = L.tileLayer('', { maxZoom: 20, maxNativeZoom: 17, attribution: 'Wialon' }); W.getTileUrl = c => api.tile(c.x, c.y, W._getZoomForUrl()); base[t('wmap')] = W; }
     const last = store.get('base', t('sat')); (base[last] || base[t('sat')]).addTo(map);
-    map.on('baselayerchange', e => store.set('base', e.name));
+    /* Спутник бывает закрыт в сети: если не пришло ни одной плитки, показываем схему */
+    const sat = base[t('sat')]; let bad = 0, good = 0, auto = false;
+    sat.on('tileload', () => { good++; });
+    sat.on('tileerror', () => { if (++bad >= 4 && !good && map.hasLayer(sat)) { auto = true; map.removeLayer(sat); base[t('osm')].addTo(map); auto = false; if ($('#msg').hidden) note(t('noSat'), true); } });
+    map.on('baselayerchange', e => { if (!auto) store.set('base', e.name); });
     L.control.layers(base, null, { position: 'topright' }).addTo(map);
     layers = { f: L.layerGroup().addTo(map), o: L.layerGroup().addTo(map) };
     if (S.fields.length) fit(S.fields);

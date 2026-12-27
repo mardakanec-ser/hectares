@@ -24,7 +24,6 @@ while ($listener.IsListening) {
       $b = [System.IO.File]::ReadAllBytes($file)
       $r.ContentType = 'text/html; charset=utf-8'
       $r.Headers.Add('Cache-Control', 'no-store')
-      $r.Headers.Add('Referrer-Policy', 'no-referrer')
       $r.ContentLength64 = $b.Length
       $r.OutputStream.Write($b, 0, $b.Length)
     } else { $r.StatusCode = 404 }
