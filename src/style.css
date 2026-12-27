@@ -119,9 +119,7 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
 .demo{background:#fff3cf;border-radius:99px;padding:4px 12px;font-size:12px}
 #banner .demo{position:absolute;left:24px;bottom:10px;padding:2px 10px;background:#ffffffa6;border:1px solid #15251b1f;color:#3d4a41;backdrop-filter:blur(6px)}
 #banner:has(.demo) .logo{margin-bottom:22px}
-#banner:not([hidden])~main #kpi .demo{display:none}
-#banner>button{position:absolute;right:12px;top:12px;width:26px;height:26px;padding:0;border:0;border-radius:50%;background:#15251b59;color:#fff;font-size:16px;line-height:1}
-#banner>button:hover{background:#15251ba6}
+#banner~main #kpi .demo{display:none}
 header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 20px;padding:12px 24px;background:var(--card);border-bottom:1px solid var(--line);box-shadow:0 1px 3px #15251b0a;position:relative;z-index:1100}
 header .grp{display:flex;align-items:center;gap:8px}
 header h1{font-size:24px;font-weight:700;letter-spacing:-.02em;line-height:1;margin:0 12px 0 0}
@@ -147,7 +145,7 @@ header .langs{margin-left:4px}
 .langs button,header .langs button{height:auto;padding:4px}
 @media(max-width:1620px){header{padding:10px 16px;gap:10px 12px}header .grp{gap:6px}header h1{margin-right:6px}.seg button{padding:0 9px}header .drop>button,#xls{padding:0 9px}header .go{padding:0 14px}#banner{padding:0 16px}#banner .demo{left:16px}}
 @media(min-width:861px) and (max-width:1470px){header{gap:10px 8px}header .dates{padding:0 9px}.dates input{width:106px}.dates input+input{width:117px}header h1{font-size:21px}.seg button,header .drop>button,#xls{padding:0 6px}header .go{padding:0 10px}#xls{font-size:0;gap:0;width:40px;justify-content:center}}
-@media(max-width:860px){#banner{--bh:84px;padding:0 14px}#banner .logo{height:44px;margin:0!important}#banner .demo{display:none}#banner:not([hidden])~main #kpi .demo{display:block}#banner::before{left:150px}#banner::before{--fade:linear-gradient(90deg,#0000 12%,#000 70%)}header{padding:10px 14px;gap:8px;justify-content:flex-start}header .grp{flex-wrap:wrap}}
+@media(max-width:860px){#banner{--bh:84px;padding:0 14px}#banner .logo{height:44px;margin:0!important}#banner .demo{display:none}#banner~main #kpi .demo{display:block}#banner::before{left:150px}#banner::before{--fade:linear-gradient(90deg,#0000 12%,#000 70%)}header{padding:10px 14px;gap:8px;justify-content:flex-start}header .grp{flex-wrap:wrap}}
 @media(max-height:620px) and (min-width:861px){#banner{--bh:120px}}
 #draw{position:absolute;left:12px;top:12px;z-index:800;height:40px;display:inline-flex;align-items:center;gap:8px;box-shadow:0 2px 8px #15251b26}
 #draw svg{stroke:var(--ok)}

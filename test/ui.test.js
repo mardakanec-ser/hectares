@@ -30,14 +30,14 @@ test('вход из Wialon Local и расчёт', async () => {
     return r.abort(); };
   await p.route('**/*', route);
   try {
+    await p.addInitScript(() => localStorage.setItem('ha.noBanner', 'true'));
     await p.goto('https://app.test/?sid=abc123&baseUrl=https%3A%2F%2Flocal.test&lang=ru');
     await p.click('#go'); await p.waitForSelector('.item', { timeout: 30000 });
     A.ok(!p.url().includes('abc123'), 'sid убран из адресной строки');
     A.match(await p.innerText('#kpi .big'), /^(29[,.]9|30[,.]0)/);
     await p.click('.item'); A.equal(await p.locator('.item.sub b').innerText(), 'Test <b>unit</b>');
-    /* настройки сохраняются, шапка скрывается и возвращается */
-    await p.click('#banner button'); A.equal(await p.isVisible('#banner'), false);
-    await p.click('#cfg'); await p.locator('dialog label', { hasText: 'Показывать шапку' }).locator('input').check(); await p.locator('dialog input[type=number]').nth(1).fill('30'); await p.click('dialog button.go');
+    /* настройки сохраняются, шапка видна даже там, где её раньше скрыли */
+    await p.click('#cfg'); await p.locator('dialog input[type=number]').nth(1).fill('30'); await p.click('dialog button.go');
     A.equal(await p.isVisible('dialog'), false); A.equal(await p.isVisible('#banner'), true); A.equal(await p.evaluate(() => JSON.parse(localStorage['ha.opt']).maxSpeed), 30);
     /* вид работы берётся из прицепа, культура выбирается и переживает пересчёт */
     A.match(await p.innerText('.item >> nth=0'), /Посев/); await p.selectOption('#card select >> nth=1', 'cotton'); await p.waitForFunction(() => /Хлопок/.test(document.querySelector('.item').innerText));

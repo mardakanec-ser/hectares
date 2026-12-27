@@ -788,9 +788,7 @@ dialog .act{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
 .demo{background:#fff3cf;border-radius:99px;padding:4px 12px;font-size:12px}
 #banner .demo{position:absolute;left:24px;bottom:10px;padding:2px 10px;background:#ffffffa6;border:1px solid #15251b1f;color:#3d4a41;backdrop-filter:blur(6px)}
 #banner:has(.demo) .logo{margin-bottom:22px}
-#banner:not([hidden])~main #kpi .demo{display:none}
-#banner>button{position:absolute;right:12px;top:12px;width:26px;height:26px;padding:0;border:0;border-radius:50%;background:#15251b59;color:#fff;font-size:16px;line-height:1}
-#banner>button:hover{background:#15251ba6}
+#banner~main #kpi .demo{display:none}
 header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px 20px;padding:12px 24px;background:var(--card);border-bottom:1px solid var(--line);box-shadow:0 1px 3px #15251b0a;position:relative;z-index:1100}
 header .grp{display:flex;align-items:center;gap:8px}
 header h1{font-size:24px;font-weight:700;letter-spacing:-.02em;line-height:1;margin:0 12px 0 0}
@@ -816,7 +814,7 @@ header .langs{margin-left:4px}
 .langs button,header .langs button{height:auto;padding:4px}
 @media(max-width:1620px){header{padding:10px 16px;gap:10px 12px}header .grp{gap:6px}header h1{margin-right:6px}.seg button{padding:0 9px}header .drop>button,#xls{padding:0 9px}header .go{padding:0 14px}#banner{padding:0 16px}#banner .demo{left:16px}}
 @media(min-width:861px) and (max-width:1470px){header{gap:10px 8px}header .dates{padding:0 9px}.dates input{width:106px}.dates input+input{width:117px}header h1{font-size:21px}.seg button,header .drop>button,#xls{padding:0 6px}header .go{padding:0 10px}#xls{font-size:0;gap:0;width:40px;justify-content:center}}
-@media(max-width:860px){#banner{--bh:84px;padding:0 14px}#banner .logo{height:44px;margin:0!important}#banner .demo{display:none}#banner:not([hidden])~main #kpi .demo{display:block}#banner::before{left:150px}#banner::before{--fade:linear-gradient(90deg,#0000 12%,#000 70%)}header{padding:10px 14px;gap:8px;justify-content:flex-start}header .grp{flex-wrap:wrap}}
+@media(max-width:860px){#banner{--bh:84px;padding:0 14px}#banner .logo{height:44px;margin:0!important}#banner .demo{display:none}#banner~main #kpi .demo{display:block}#banner::before{left:150px}#banner::before{--fade:linear-gradient(90deg,#0000 12%,#000 70%)}header{padding:10px 14px;gap:8px;justify-content:flex-start}header .grp{flex-wrap:wrap}}
 @media(max-height:620px) and (min-width:861px){#banner{--bh:120px}}
 #draw{position:absolute;left:12px;top:12px;z-index:800;height:40px;display:inline-flex;align-items:center;gap:8px;box-shadow:0 2px 8px #15251b26}
 #draw svg{stroke:var(--ok)}
@@ -1456,7 +1454,6 @@ header .langs{margin-left:4px}
     noSave: ['Здесь файл сохранить не удалось.', 'Burada faylı saxlamaq mümkün olmadı.'],
     byTrack: ['по треку', 'trek üzrə'], plot: ['Участок', 'Sahə'], inclAuto: ['В том числе без геозон, предположительно', 'O cümlədən geozonasız, təxmini'], guess: ['захват по треку ≈', 'trek üzrə en ≈'], m: ['м', 'm'], name: ['Название', 'Ad'], notField: ['Не поле', 'Sahə deyil'],
     guessH: ['Захват взят по расстоянию между проходами, уточните его.', 'En keçidlər arasındakı məsafədən götürülüb, dəqiqləşdirin.'], autoH: ['Геозоны нет, контур построен по треку.', 'Geozona yoxdur, kontur trek üzrə qurulub.'], sAuto: ['Искать работу вне геозон по треку', 'Geozonadan kənar işi trek üzrə axtar'], sAutoH: ['Участки, где линии трека идут рядом', 'Trek xətlərinin yan-yana getdiyi yerlər'], unhide: ['Вернуть отклонённые участки', 'Rədd edilmiş sahələri qaytar'],
-    sBan: ['Показывать шапку', 'Başlıq şəklini göstər'], hideB: ['Скрыть шапку', 'Başlıq şəklini gizlət'],
     noSat: ['Спутниковые снимки в этой сети недоступны, показана схема.', 'Bu şəbəkədə peyk şəkilləri əlçatan deyil, xəritə göstərilir.'],
     e1: ['сессия истекла, откройте приложение заново', 'sessiya bitib, tətbiqi yenidən açın'], e4: ['неверные параметры запроса', 'sorğunun parametrləri səhvdir'], e5: ['ошибка выполнения запроса', 'sorğu yerinə yetirilmədi'], e6: ['неизвестная ошибка сервера', 'serverin naməlum xətası'], e7: ['нет прав доступа', 'giriş hüququ yoxdur'], e8: ['неверный токен или пароль', 'token və ya parol səhvdir'],
     e1003: ['сервер занят другим запросом', 'server başqa sorğu ilə məşğuldur'], e1004: ['слишком много сообщений, сократите период', 'mesaj çoxdur, dövrü qısaldın'], eAny: ['ошибка', 'xəta'], eLogin: ['Вход не выполнен', 'Giriş alınmadı'], eHost: ['Сервер не отвечает. Проверьте адрес и начало http:// или https://:', 'Server cavab vermir. Ünvanı və http:// və ya https:// başlanğıcını yoxlayın:'],
@@ -1484,7 +1481,7 @@ header .langs{margin-left:4px}
     base: 'Base', dbSave: 'Download base', dbLoad: 'Load base from file', dbOpen: 'Open base', dbAll: 'Show the whole base', dbEmpty: 'The base is empty', dbUnsaved: 'Some changes are not in the file yet. Download the base.', dbHint: 'Calculated works are kept here. Use the file to move them to another computer and keep them safe.',
     dbLoaded: 'Base loaded', dbNew: 'new', dbUpd: 'updated', dbSame: 'unchanged', dbBad: 'This is not a Hectares base file, or it is damaged. Nothing was changed.', dbNewer: 'The file was saved by a newer version of the app. Update the app.', dbOther: 'This base is from another server:', dbAdd: 'Add anyway', dbNoStore: 'The browser cannot keep the base. Download the file before closing.', oldShape: 'old contour',
     noSave: 'The file could not be saved here.', byTrack: 'by track', plot: 'Plot', inclAuto: 'Including outside geofences, estimated', guess: 'width by track ≈', m: 'm', name: 'Name', notField: 'Not a field', guessH: 'The width is estimated from the distance between passes, please check it.', autoH: 'No geofence, the contour is built from the track.',
-    sAuto: 'Find work outside geofences by track', sAutoH: 'Places where track lines run side by side', unhide: 'Restore rejected plots', sBan: 'Show the header picture', hideB: 'Hide the header picture', noSat: 'Satellite images are not available in this network, the street map is shown.',
+    sAuto: 'Find work outside geofences by track', sAutoH: 'Places where track lines run side by side', unhide: 'Restore rejected plots', noSat: 'Satellite images are not available in this network, the street map is shown.',
     save: 'Save', cancel: 'Cancel', recalc: 'Settings changed, press “Calculate”.', login: 'Worked hectares by Wialon geofences', server: 'Wialon server address', token: 'Token (optional)', enter: 'Sign in', viaW: 'Sign in with Wialon', demo: 'Demo', demoB: 'Demo data: fields and units are made up',
     loading: 'Loading units and geofences…', noZones: 'No polygon geofences available. You can draw a field on the map.', failU: 'Data not loaded', noSens: 'Work sensor not found, counted by movement', field: 'Field', unit: 'Unit', day: 'Day', begin: 'Start', end: 'End', area: 'Field area, ha', pct: '% of field',
     bad: 'Check the period: the start is later than the end.', denied: 'Wialon did not allow the sign-in. Please try again.', tooFile: 'Open the app from a web server: Wialon sign-in does not work from a file.', outW: 'No width, not counted', sat: 'Satellite', osm: 'Map', wmap: 'Wialon map', close: 'Close',
@@ -1913,8 +1910,7 @@ header .langs{margin-left:4px}
   function shell() {
     const per = ['today', 'yesterday', 'week', 'month'].map(p => h('button', { type: 'button', 'data-p': p, onclick: () => { setPeriod(p); head(); view(true); } }, fix(p)));
     $('#app').replaceChildren(
-      h('div', { id: 'banner', role: 'img', 'aria-label': 'Yollar', hidden: store.get('noBanner', false) }, h('span', { cls: 'logo' }), api.demo && h('span', { cls: 'demo' }, t('demoB')),
-        h('button', { title: t('hideB'), 'aria-label': t('hideB'), onclick: () => banner(false) }, '×')),
+      h('div', { id: 'banner', role: 'img', 'aria-label': 'Yollar' }, h('span', { cls: 'logo' }), api.demo && h('span', { cls: 'demo' }, t('demoB'))),
       h('header', {}, h('div', { cls: 'grp' }, h('h1', {}, fix('title')),
         h('div', { cls: 'seg' }, per)),
         h('div', { cls: 'grp mid' }, h('div', { cls: 'dates' },
@@ -1951,7 +1947,6 @@ header .langs{margin-left:4px}
   }
   function clamp(pop) { pop.style.left = ''; const o = pop.getBoundingClientRect().right - innerWidth + 12; if (o > 0 && getComputedStyle(pop).position === 'absolute') pop.style.left = -o + 'px'; }
 
-  function banner(show) { store.set('noBanner', !show); $('#banner').hidden = !show; map.invalidateSize(); }
   function head() {
     document.querySelectorAll('[data-p]').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === S.period));
     $('#d0').value = S.from; $('#d1').value = S.to;
@@ -2356,7 +2351,7 @@ header .langs{margin-left:4px}
     const F = {
       start: h('input', { type: 'time', value: hm }), run: h('select', {}, [80, 60, 40, 20].map(v => h('option', { value: v, selected: v === OPT.minRun }, v + '%'))),
       turn: h('input', { type: 'number', min: 0, max: 60, step: 'any', value: OPT.turnSec / 60 }), max: h('input', { type: 'number', min: 0, step: 'any', value: OPT.maxSpeed }), sens: h('input', { value: OPT.sensor }),
-      gap: h('input', { type: 'number', min: 0.01, step: 'any', value: OPT.gapHa }), low: h('input', { type: 'checkbox', checked: OPT.lowSpeed }), auto: h('input', { type: 'checkbox', checked: OPT.auto }), ban: h('input', { type: 'checkbox', checked: !store.get('noBanner', false) })
+      gap: h('input', { type: 'number', min: 0.01, step: 'any', value: OPT.gapHa }), low: h('input', { type: 'checkbox', checked: OPT.lowSpeed }), auto: h('input', { type: 'checkbox', checked: OPT.auto })
     };
     const hid = [...B.fields.values()].filter(f => f.auto && f.auto.off);
     F.run.value = OPT.minRun;
@@ -2365,8 +2360,8 @@ header .langs{margin-left:4px}
       const was = JSON.stringify(Object.assign({}, OPT, { at: 0 }));
       const [a, b] = (F.start.value || '00:00').split(':').map(Number), n = (e, z) => { const v = parseFloat(e.value); return isFinite(v) && v >= 0 ? v : z; };
       Object.assign(OPT, { startMin: a * 60 + b, minRun: +F.run.value, turnSec: n(F.turn, 2) * 60, maxSpeed: n(F.max, 0), sensor: F.sens.value.trim(), gapHa: n(F.gap, 1) || 1, lowSpeed: F.low.checked, auto: F.auto.checked, at: Date.now() });
-      B.opt = Object.assign({}, OPT); store.set('opt', OPT); banner(F.ban.checked); if (JSON.stringify(Object.assign({}, OPT, { at: 0 })) !== was && (S.works.length || S.ran)) note(t('recalc'), true);
-    } }, h('h2', {}, t('settings')), line('sStart', F.start), line('sRun', F.run, 'sRunH'), line('sTurn', F.turn, 'sTurnH'), line('sMax', F.max, 'sMaxH'), line('sSens', F.sens, 'sSensH'), line('sGap', F.gap, 'sGapH'), line('sLow', F.low), line('sAuto', F.auto, 'sAutoH'), line('sBan', F.ban),
+      B.opt = Object.assign({}, OPT); store.set('opt', OPT); if (JSON.stringify(Object.assign({}, OPT, { at: 0 })) !== was && (S.works.length || S.ran)) note(t('recalc'), true);
+    } }, h('h2', {}, t('settings')), line('sStart', F.start), line('sRun', F.run, 'sRunH'), line('sTurn', F.turn, 'sTurnH'), line('sMax', F.max, 'sMaxH'), line('sSens', F.sens, 'sSensH'), line('sGap', F.gap, 'sGapH'), line('sLow', F.low), line('sAuto', F.auto, 'sAutoH'),
       hid.length ? h('button', { type: 'button', onclick: () => { hid.forEach(f => { f.auto.off = false; f.auto.at = Date.now(); }); touched(); d.close(); note(t('recalc'), true); } }, t('unhide') + ': ' + hid.length) : '',
       h('div', { cls: 'act' }, h('button', { type: 'button', onclick: () => d.close() }, t('cancel')), h('button', { cls: 'go' }, t('save')))));
     d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();
