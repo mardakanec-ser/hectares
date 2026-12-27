@@ -16,7 +16,7 @@
   }
 
   async function connect({ host, sid, authHash, token }) {
-    const u = new URL(/^https?:\/\//i.test(host) ? host : 'https://' + host);
+    let u; try { u = new URL(/^https?:\/\//i.test(host) ? host : 'https://' + host); } catch { throw new Error(root.HA.t('eHost') + ' ' + host); }
     await script(u.origin + '/wsdk/script/wialon.js');
     const S = root.wialon.core.Session.getInstance();
     S.initSession(u.origin);

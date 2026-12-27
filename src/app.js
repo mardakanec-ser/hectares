@@ -19,7 +19,7 @@
   const dt = (ts, o) => new Date(ts * 1000).toLocaleString(HA.locale(), o || { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
   const day = ts => dt(ts, { day: '2-digit', month: '2-digit', year: 'numeric' });
   const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-  const fname = f => f.name + (f.auto ? ' · ' + t('byTrack') : '');
+  const fname = f => f.name + (f.auto ? ' · ' + t('byTrack') : '') + (f.old ? ' (' + t('oldShape') + ')' : '');
   /* Группа: работы одного вида и одной культуры на одном поле. Площадь считается внутри группы, пахота и посев не складываются. */
   const isWork = x => !!x.seg, fieldOf = x => x.field || x;
   const tags = x => [HA.tag('op', x.op), HA.tag('crop', x.crop)].filter(Boolean).join(' · ');
@@ -47,7 +47,7 @@
       if (location.protocol === 'file:') return login(t('tooFile'));
       store.set('host', full());
       if (token.value.trim()) return start(() => HA.connect({ host: full(), token: token.value.trim() }));
-      const u = new URL('/login.html', full());
+      let u; try { u = new URL('/login.html', full()); } catch { return login(t('eHost') + ' ' + full(), [host.value, token.value]); }
       Object.entries({ client_id: 'Hectares', access_type: 0x100 | 0x200, activation_time: 0, duration: DAY, flags: 1, redirect_uri: location.origin + location.pathname }).forEach(([k, v]) => u.searchParams.set(k, v));
       location.href = u.href;
     };
@@ -104,7 +104,7 @@
       setPeriod('week');
       if (api.offline) wholeBase();
       shell();
-      if (lost) note(t('dbNoStore'), true); else if (!api.offline && !S.fields.length) note(t('noZones'));
+      if (lost) note(() => t('dbNoStore'), true); else if (!api.offline && !S.fields.length) note(() => t('noZones'));
       await view(true);
       if (api.demo && !api.offline) run();
     } catch (e) { login(e.message); }
@@ -117,8 +117,13 @@
     for (const u of S.units) { const e = B.units.get(u.id); if (e) { e.name = u.name; u.manual = e.manual; } else B.units.set(u.id, { name: u.name, manual: null, at: 0 }); }
     for (const [id, e] of B.units) if (!has.has(id)) S.units.push({ id, name: e.name, manual: e.manual, width: null, offset: 0, sensors: [] });
     S.fields = S.fields.filter(f => !(f.auto || f.own) || B.fields.get(f.key) === f);
+    /* «Участок 1» придумано приложением, поэтому переводится; прежние версии дописывали пометку прямо в название */
+    for (const f of B.fields.values()) {
+      if (f.auto && HA.words('plot').some(w => f.name === w + ' ' + f.auto.n)) f.name = t('plot') + ' ' + f.auto.n;
+      if (!f.live) for (const w of HA.words('oldShape')) f.name = f.name.replaceAll(' (' + w + ')', '');
+    }
     const ids = new Set(S.fields.filter(f => f.live).map(f => f.id));
-    for (const f of B.fields.values()) if (!S.fields.includes(f)) { if (ids.has(f.id) && !f.old) { f.old = true; f.name += ' (' + t('oldShape') + ')'; } S.fields.push(f); }
+    for (const f of B.fields.values()) if (!S.fields.includes(f)) { if (ids.has(f.id) && !f.old) f.old = true; S.fields.push(f); }
   }
   /* Изменение базы: сразу в браузер, а кнопка напоминает скачать файл */
   function touched() {
@@ -127,12 +132,12 @@
   }
   async function keep() {
     try { await HA.db.save(api.host, { blob: await HA.db.toBlob(B), unsaved }); }
-    catch (e) { console.warn(e); note(t('dbNoStore'), true); }
+    catch (e) { console.warn(e); note(() => t('dbNoStore'), true); }
   }
   function openFile(use) {
     const i = h('input', { type: 'file', accept: '.hectares,.json,.gz', hidden: true, onchange: async () => {
       const f = i.files[0]; i.remove(); if (!f) return;
-      try { await use(f); } catch (e) { console.warn(e); const m = t(e.message === 'version' ? 'dbNewer' : 'dbBad'); $('#msg') ? note(m) : login(m); }
+      try { await use(f); } catch (e) { console.warn(e); const m = () => t(e.message === 'version' ? 'dbNewer' : 'dbBad'); $('#msg') ? note(m) : login(m()); }
     } });
     document.body.append(i); i.click();
   }
@@ -149,7 +154,7 @@
     if (n.added || n.updated) touched();
     if (d.works.size) spanOf([...d.works.values()]);
     head(); await view(true);
-    note(`${t('dbLoaded')}: ${t('dbNew')} ${n.added}, ${t('dbUpd')} ${n.updated}, ${t('dbSame')} ${n.same}.`, true);
+    note(() => `${t('dbLoaded')}: ${t('dbNew')} ${n.added}, ${t('dbUpd')} ${n.updated}, ${t('dbSame')} ${n.same}.`, true);
   });
   async function saveBase() {
     const n = new Date(), p = v => String(v).padStart(2, '0');
@@ -162,7 +167,7 @@
   async function saveFile(name, data) {
     if (hosted) {
       try { const d = window.claude && await window.claude.use('downloads'); if (!d) throw new Error('unavailable'); await d.save({ filename: name, data }); return true; }
-      catch (e) { if (e.code !== 'declined') note(t('noSave')); return false; }
+      catch (e) { if (e.code !== 'declined') note(() => t('noSave')); return false; }
     }
     const a = h('a', { href: URL.createObjectURL(data), download: name });
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -203,10 +208,10 @@
   }
   /* Смена языка: масштаб карты, прокрутка, выбранное поле и сообщение остаются */
   function relang() {
-    const c = map.getCenter(), z = map.getZoom(), y = ['#list', 'main'].map(s => $(s).scrollTop), m = $('#msg'), text = m.textContent, info = m.className;
-    shell(); map.setView(c, z, { animate: false });
+    const c = map.getCenter(), z = map.getZoom(), y = ['#list', 'main'].map(s => $(s).scrollTop), m = $('#msg'), text = said, info = m.className;
+    adopt(); shell(); map.setView(c, z, { animate: false });
     if (edit) mountEdit(); else if (S.sel) select(S.sel, true);
-    if (text) note(HA.again(text), info);
+    if (text) note(text, info);
     ['#list', 'main'].forEach((s, i) => { $(s).scrollTop = y[i]; });
   }
   function baseMenu() {
@@ -232,7 +237,8 @@
     $('#go').disabled = !!edit; $('#draw').disabled = S.busy || !!edit;
     $('#xls').disabled = !S.works.length || S.busy;
   }
-  function note(text, info) { const m = $('#msg'); m.hidden = !text; m.className = info ? 'info' : ''; m.textContent = text || ''; }
+  let said = null;    // показанное сообщение как функция, чтобы повторить его на другом языке
+  function note(what, info) { said = what || null; const m = $('#msg'), text = said && said(); m.hidden = !text; m.className = info ? 'info' : ''; m.textContent = text || ''; }
   function progress(v) { $('#prog').hidden = v === null; if (v !== null) $('#prog i').style.width = v * 100 + '%'; }
 
   /* Выпадающий список; у техники захват и смещение правятся прямо в строке */
@@ -288,7 +294,7 @@
   /* ---------- расчёт ---------- */
   async function run() {
     const [y0, m0, d0] = S.from.split('-').map(Number), [y1, m1, d1] = S.to.split('-').map(Number);
-    if (!y0 || !y1 || S.from > S.to) return note(t('bad'));
+    if (!y0 || !y1 || S.from > S.to) return note(() => t('bad'));
     const from = new Date(y0, m0 - 1, d0, 0, OPT.startMin).getTime() / 1000, to = Math.min(new Date(y1, m1 - 1, d1 + 1, 0, OPT.startMin).getTime() / 1000, Math.ceil(Date.now() / 1000));
     const units = S.units.filter(u => u.live && (!S.pickU.size || S.pickU.has(u.id))), fields = S.fields.filter(f => !gone(f) && (S.pickF.size ? S.pickF.has(f.id) && (f.live || f.auto || f.own) : f.live || f.own)), search = OPT.auto && !S.pickF.size;
     S.busy = true; S.stop = false; viewNo++;
@@ -317,7 +323,7 @@
         if (!full) break;                             // прерванный расчёт машины в базу не попадает
         if (list.length && !bind) bind = await api.bindings(u.id, from, to);
         done.push({ u, found, hours, bind, list });
-      } catch (e) { failed.push(u.name + ' (' + e.message + ')'); }
+      } catch (e) { failed.push([u.name, e.message]); }
     }
     if (search) { any = findPlots(done); adopt(); for (const f of B.fields.values()) if (f.auto) fids.add(f.id); }
     for (const { u, found, hours, bind } of done) {
@@ -328,7 +334,7 @@
     S.busy = false;
     await view(true); S.ran = true; draw();
     if (any) touched();
-    const msg = [failed.length && t('failU') + ': ' + failed.join(', '), noSensor.length && t('noSens') + ': ' + noSensor.join(', ')].filter(Boolean).join('. ');
+    const msg = () => [failed.length && t('failU') + ': ' + failed.map(([n, m]) => n + ' (' + HA.again(m) + ')').join(', '), noSensor.length && t('noSens') + ': ' + noSensor.join(', ')].filter(Boolean).join('. ');
     note(msg, !failed.length);
     head();
   }
@@ -470,7 +476,7 @@
   function mapInit() {
     if (map) map.remove();
     map = L.map('map', { zoomControl: false, preferCanvas: true, zoomSnap: 0.5 }).setView([40.2, 48.2], 8);
-    L.control.zoom({ position: 'topright' }).addTo(map); L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map);
+    L.control.zoom({ position: 'topright', zoomInTitle: t('zin'), zoomOutTitle: t('zout') }).addTo(map); const sc = L.control.scale({ imperial: false, position: 'bottomright' }), put = sc._updateScale; sc._updateScale = (e, text, r) => put.call(sc, e, text.replace('km', t('km')).replace(/ m$/, ' ' + t('m')), r); sc.addTo(map);
     const base = {
       [t('sat')]: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 20, maxNativeZoom: 18, attribution: '© Esri, Maxar' }),
       [t('osm')]: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 20, maxNativeZoom: 19, attribution: '© OpenStreetMap' })
@@ -480,9 +486,9 @@
     /* Спутник бывает закрыт в сети: если не пришло ни одной плитки, показываем схему */
     const sat = base[t('sat')]; let bad = 0, good = 0, auto = false;
     sat.on('tileload', () => { good++; });
-    sat.on('tileerror', () => { if (++bad >= 4 && !good && map.hasLayer(sat)) { noSat = auto = true; map.removeLayer(sat); base[t('osm')].addTo(map); auto = false; if ($('#msg').hidden) note(t('noSat'), true); } });
+    sat.on('tileerror', () => { if (++bad >= 4 && !good && map.hasLayer(sat)) { noSat = auto = true; map.removeLayer(sat); base[t('osm')].addTo(map); auto = false; if ($('#msg').hidden) note(() => t('noSat'), true); } });
     map.on('baselayerchange', e => { if (!auto) store.set('base', names.find(n => t(n) === e.name)); });
-    L.control.layers(base, null, { position: 'topright' }).addTo(map);
+    const lc = L.control.layers(base, null, { position: 'topright' }).addTo(map); lc._layersLink.title = t('layers');
     layers = { f: L.layerGroup().addTo(map), o: L.layerGroup().addTo(map) };
     if (S.fields.length) fit(S.fields);
   }
@@ -540,7 +546,7 @@
     if (S.pickF.size) S.pickF.add(f.id);
     adopt(); touched(); await view(); select(f);
     const x = S.fields.filter(o => o !== f && !gone(o) && !o.old && (o.live || o.own) && HA.auto.overlap(o, f) > 0.05);
-    note(x.length ? t('drawnX') + ' ' + x.map(fname).join(', ') : t('drawn'), true);
+    note(() => x.length ? t('drawnX') + ' ' + x.map(fname).join(', ') : t('drawn'), true);
   }
   async function dropField(f) {
     if (!await ask(t('delQ') + ' ' + f.name, t('delF'))) return;
@@ -620,7 +626,7 @@
     for (const w of all) { if (kind === 'op') { w.mop = v; w.op = v; } else w.crop = v || null; w.at = now; }
     touched(); if (!isWork(x)) S.sel = null; await view();
     const to = isWork(x) ? x : groupOf(mine[0]); if (to && !isWork(x)) S.open.add('field' + to.key); if (to) select(to, true); draw();
-    if (kind === 'op' && more.length) note(t('alsoOp') + ' ' + more.length + '.', true);
+    if (kind === 'op' && more.length) note(() => t('alsoOp') + ' ' + more.length + '.', true);
   }
 
   /* ---------- настройки и Excel ---------- */
@@ -638,9 +644,9 @@
       const was = JSON.stringify(Object.assign({}, OPT, { at: 0 }));
       const [a, b] = (F.start.value || '00:00').split(':').map(Number), n = (e, z) => { const v = parseFloat(e.value); return isFinite(v) && v >= 0 ? v : z; };
       Object.assign(OPT, { startMin: a * 60 + b, minRun: +F.run.value, turnSec: n(F.turn, 2) * 60, maxSpeed: n(F.max, 0), sensor: F.sens.value.trim(), gapHa: n(F.gap, 1) || 1, lowSpeed: F.low.checked, auto: F.auto.checked, at: Date.now() });
-      B.opt = Object.assign({}, OPT); store.set('opt', OPT); if (JSON.stringify(Object.assign({}, OPT, { at: 0 })) !== was && (S.works.length || S.ran)) note(t('recalc'), true);
+      B.opt = Object.assign({}, OPT); store.set('opt', OPT); if (JSON.stringify(Object.assign({}, OPT, { at: 0 })) !== was && (S.works.length || S.ran)) note(() => t('recalc'), true);
     } }, h('h2', {}, t('settings')), line('sStart', F.start), line('sRun', F.run, 'sRunH'), line('sTurn', F.turn, 'sTurnH'), line('sMax', F.max, 'sMaxH'), line('sSens', F.sens, 'sSensH'), line('sGap', F.gap, 'sGapH'), line('sLow', F.low), line('sAuto', F.auto, 'sAutoH'),
-      hid.length ? h('button', { type: 'button', onclick: () => { hid.forEach(f => { f.auto.off = false; f.auto.at = Date.now(); }); touched(); d.close(); note(t('recalc'), true); } }, t('unhide') + ': ' + hid.length) : '',
+      hid.length ? h('button', { type: 'button', onclick: () => { hid.forEach(f => { f.auto.off = false; f.auto.at = Date.now(); }); touched(); d.close(); note(() => t('recalc'), true); } }, t('unhide') + ': ' + hid.length) : '',
       h('div', { cls: 'act' }, h('button', { type: 'button', onclick: () => d.close() }, t('cancel')), h('button', { cls: 'go' }, t('save')))));
     d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();
   }
