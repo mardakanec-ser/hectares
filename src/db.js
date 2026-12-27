@@ -42,7 +42,7 @@
     return {
       format: FORMAT, version: VERSION, host: db.host, saved: Date.now(), opt: db.opt,
       units: [...db.units].map(([id, u]) => ({ id, name: u.name, manual: u.manual || null, at: u.at || 0 })),
-      fields: [...db.fields].filter(([k, f]) => used.has(k) || f.auto).map(([key, f]) => ({ key, id: f.id, name: f.name, ll: f.ll, auto: f.auto })),
+      fields: [...db.fields].filter(([k, f]) => used.has(k) || f.auto || f.own).map(([key, f]) => ({ key, id: f.id, name: f.name, ll: f.ll, auto: f.auto, own: f.own })),
       works: [...db.works.values()].map(w => ({ u: w.u, fk: w.fk, fid: w.fid, day: w.day, t0: w.t0, t1: w.t1, dur: w.dur, dist: w.dist, max: w.max, width: w.width, offset: w.offset, mw: w.mw, mo: w.mo, aw: w.aw, ao: w.ao, ew: w.ew, tr: w.tr || null, off: w.off ? 1 : 0, res: w.res, gapHa: w.gapHa, at: w.at, seg: packSeg(w) })),
       dead: [...db.dead]
     };
@@ -58,6 +58,7 @@
       if (!m) throw new Error('field');
       m.id = String(f.id); m.key = String(f.key); db.fields.set(m.key, m);
       if (f.auto) m.auto = { n: num(f.auto.n, 'auto'), gap: num(f.auto.gap, 'auto'), at: num(f.auto.at, 'auto'), off: !!f.auto.off };
+      if (f.own) m.own = { at: num(f.own.at, 'own'), off: !!f.own.off, gap: opt(f.own.gap) };
     }
     for (const w of j.works) {
       if (!db.fields.has(w.fk) || !db.units.has(w.u)) throw new Error('link');
@@ -84,8 +85,8 @@
     }
     db.fields.delete(from.key); db.fields.set(to.key, to);
   }
-  /* «Не поле»: участок помнится, чтобы не предлагать его снова, а работы убираются */
-  function reject(db, f, at) { f.auto.off = true; f.auto.at = at; for (const [k, w] of [...db.works]) if (w.fid === f.id) { db.works.delete(k); db.dead.set(k, at); } }
+  /* «Не поле» и удаление нарисованного поля: участок помнится, чтобы не вернулся из старого файла, а работы убираются */
+  function reject(db, f, at) { Object.assign(f.own || f.auto, { off: true, at }); for (const [k, w] of [...db.works]) if (w.fid === f.id) { db.works.delete(k); db.dead.set(k, at); } }
   /* Один и тот же участок, найденный на разных компьютерах, сводится к одному */
   function matchAuto(db, other) {
     for (const f of [...other.fields.values()]) if (f.auto) {
@@ -96,9 +97,19 @@
     }
   }
 
+  /* Нарисованное поле: остаётся более поздний контур, работы переходят на него */
+  function matchOwn(db, other) {
+    for (const f of [...other.fields.values()]) if (f.own) {
+      const e = [...db.fields.values()].find(x => x.own && x.id === f.id); if (!e) continue;
+      const late = f.own.at > e.own.at ? f : e, own = Object.assign({}, late.own), name = late.name;
+      if (e.key !== f.key) { if (late === f) rehome(db, e, f); else rehome(other, f, e); }
+      const win = db.fields.get(late.key); win.own = own; win.name = name;
+    }
+  }
+
   /* Добавляет other в db. При совпадении машины, поля и времени остаётся более поздняя запись. */
   function merge(db, other) {
-    matchAuto(db, other);
+    matchAuto(db, other); matchOwn(db, other);
     const n = { added: 0, updated: 0, same: 0 }, idx = byPair(db);
     for (const [k, at] of other.dead) { const w = db.works.get(k); if (w && w.at < at) db.works.delete(k); if (!(db.dead.get(k) >= at)) db.dead.set(k, at); }
     for (const [k, w] of other.works) {
@@ -109,7 +120,7 @@
       put(db, w); hit.length ? n.updated++ : n.added++;
     }
     for (const [k, f] of other.fields) if (!db.fields.has(k)) db.fields.set(k, f);
-    for (const f of db.fields.values()) if (f.auto && f.auto.off) for (const [k, w] of [...db.works]) if (w.fid === f.id) db.works.delete(k);
+    for (const f of db.fields.values()) if ((f.auto && f.auto.off) || (f.own && f.own.off)) for (const [k, w] of [...db.works]) if (w.fid === f.id) db.works.delete(k);
     for (const [k, u] of other.units) { const e = db.units.get(k); if (!e || (e.at || 0) < u.at) db.units.set(k, Object.assign({}, e, u)); }
     if (other.opt && (!db.opt || (db.opt.at || 0) < (other.opt.at || 0))) db.opt = other.opt;
     return n;

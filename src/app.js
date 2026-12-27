@@ -20,10 +20,11 @@
   const day = ts => dt(ts, { day: '2-digit', month: '2-digit', year: 'numeric' });
   const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   const fname = f => f.name + (f.auto ? ' · ' + t('byTrack') : '');
+  const gone = f => !!((f.auto && f.auto.off) || (f.own && f.own.off));
   const pause = () => new Promise(r => setTimeout(r));
   const OPT = Object.assign({}, HA.DEFAULTS, { sensor: '', gapHa: 1, auto: true }, store.get('opt', {}));
 
-  let api, map, layers, S, B, unsaved = 0, saveTimer = 0, viewNo = 0, noSat = false;   // B — база работ, unsaved — изменения, которых нет в файле
+  let api, map, layers, S, B, unsaved = 0, saveTimer = 0, viewNo = 0, noSat = false, edit = null;   // edit — рисуемое сейчас поле   // B — база работ, unsaved — изменения, которых нет в файле
   const fresh = () => ({ fields: [], units: [], pickU: new Set(), pickF: new Set(), works: [], total: new Map(), group: 'field', sel: null, open: new Set(), period: 'week', from: '', to: '', busy: false, ran: false, unions: new Map() });
 
   /* ---------- вход ---------- */
@@ -60,6 +61,7 @@
     en: ['English', '<path fill="#012169" d="M0 0h24v16H0z"/><path stroke="#fff" stroke-width="3.2" d="m0 0 24 16M24 0 0 16"/><path stroke="#c8102e" stroke-width="1.2" d="m0 0 24 16M24 0 0 16"/><path stroke="#fff" stroke-width="5.2" d="M12 0v16M0 8h24"/><path stroke="#c8102e" stroke-width="3" d="M12 0v16M0 8h24"/>']
   };
   const ICONS = {
+    pen: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16zM13.5 6.5l4 4"/>',
     sheet: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M9 12l6 6M15 12l-6 6"/>',
     gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3.1 14H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1A2 2 0 1 1 7 4.2l.1.1A1.7 1.7 0 0 0 10 3.1V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1A2 2 0 1 1 19.8 7l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>'
   };
@@ -80,7 +82,7 @@
     $('#app').replaceChildren(h('div', { id: 'gate' }, h('div', { id: 'login' }, h('span', { cls: 'logo', role: 'img', 'aria-label': 'Yollar' }), t('loading'))));
     try {
       api = await make();
-      S = fresh();
+      S = fresh(); edit = null;
       const [units, zones] = [await api.units(), await api.zones()];
       B = HA.db.empty(api.host); unsaved = 0;
       S.units = units.map(u => Object.assign(u, { live: true }));
@@ -108,7 +110,7 @@
     const has = new Map(S.units.map(u => [u.id, u]));
     for (const u of S.units) { const e = B.units.get(u.id); if (e) { e.name = u.name; u.manual = e.manual; } else B.units.set(u.id, { name: u.name, manual: null, at: 0 }); }
     for (const [id, e] of B.units) if (!has.has(id)) S.units.push({ id, name: e.name, manual: e.manual, width: null, offset: 0, sensors: [] });
-    S.fields = S.fields.filter(f => !f.auto || B.fields.get(f.key) === f);
+    S.fields = S.fields.filter(f => !(f.auto || f.own) || B.fields.get(f.key) === f);
     const ids = new Set(S.fields.filter(f => f.live).map(f => f.id));
     for (const f of B.fields.values()) if (!S.fields.includes(f)) { if (ids.has(f.id) && !f.old) { f.old = true; f.name += ' (' + t('oldShape') + ')'; } S.fields.push(f); }
   }
@@ -191,14 +193,14 @@
         h('div', { id: 'prog', hidden: true }, h('i'))),
       h('div', { id: 'msg', hidden: true, role: 'status' }),
       h('main', {}, h('section', { id: 'side' }, h('div', { id: 'kpi', hidden: true }), h('div', { id: 'tabs', hidden: true }), h('div', { id: 'list' })),
-        h('section', { id: 'mapw' }, h('div', { id: 'map' }), h('div', { id: 'card', hidden: true }))));
+        h('section', { id: 'mapw' }, h('div', { id: 'map' }), h('button', { id: 'draw', type: 'button', onclick: () => startEdit(null) }, icon('pen'), fix('draw')), h('div', { id: 'pen', hidden: true }), h('div', { id: 'card', hidden: true }))));
     mapInit(); head(); draw();
   }
   /* Смена языка: масштаб карты, прокрутка, выбранное поле и сообщение остаются */
   function relang() {
     const c = map.getCenter(), z = map.getZoom(), y = ['#list', 'main'].map(s => $(s).scrollTop), m = $('#msg'), text = m.textContent, info = m.className;
     shell(); map.setView(c, z, { animate: false });
-    if (S.sel) select(S.sel, true);
+    if (edit) mountEdit(); else if (S.sel) select(S.sel, true);
     if (text) note(HA.again(text), info);
     ['#list', 'main'].forEach((s, i) => { $(s).scrollTop = y[i]; });
   }
@@ -223,6 +225,7 @@
     if ($('#bB')) $('#bB').replaceChildren(count('base', B.works.size + (unsaved ? ' •' : '')));
     $('#bU').replaceChildren(count('units', S.pickU.size));
     $('#bF').replaceChildren(count('fields', S.pickF.size));
+    $('#go').disabled = !!edit; $('#draw').disabled = S.busy || !!edit;
     $('#xls').disabled = !S.works.length || S.busy;
   }
   function note(text, info) { const m = $('#msg'); m.hidden = !text; m.className = info ? 'info' : ''; m.textContent = text || ''; }
@@ -232,7 +235,7 @@
   function drop(kind) {
     const box = h('div', { cls: 'drop' }), pop = h('div', { cls: 'pop', hidden: true }), set = () => kind === 'U' ? S.pickU : S.pickF;
     const fill = s => {
-      const all = kind === 'U' ? S.units : S.fields.filter(i => !i.old && !(i.auto && i.auto.off)), f = all.filter(i => i.name.toLowerCase().includes(s.toLowerCase()));
+      const all = kind === 'U' ? S.units : S.fields.filter(i => !i.old && !gone(i)), f = all.filter(i => i.name.toLowerCase().includes(s.toLowerCase()));
       const list = h('div', { cls: 'list' }, f.slice(0, 400).map(i => {
         const cb = h('input', { type: 'checkbox', checked: set().has(i.id), onchange: () => { cb.checked ? set().add(i.id) : set().delete(i.id); head(); view(); } });
         const inp = (k, name) => h('input', { type: 'number', step: '0.1', min: k === 'width' ? 0 : null, 'aria-label': i.name + ': ' + t(name), value: (i.manual && i.manual[k]) ?? i[k] ?? '', onchange: e => setWidth(i, k, e.target.value) });
@@ -282,7 +285,7 @@
     const [y0, m0, d0] = S.from.split('-').map(Number), [y1, m1, d1] = S.to.split('-').map(Number);
     if (!y0 || !y1 || S.from > S.to) return note(t('bad'));
     const from = new Date(y0, m0 - 1, d0, 0, OPT.startMin).getTime() / 1000, to = Math.min(new Date(y1, m1 - 1, d1 + 1, 0, OPT.startMin).getTime() / 1000, Math.ceil(Date.now() / 1000));
-    const units = S.units.filter(u => u.live && (!S.pickU.size || S.pickU.has(u.id))), fields = S.fields.filter(f => S.pickF.size ? S.pickF.has(f.id) && (f.live || f.auto) : f.live), search = OPT.auto && !S.pickF.size;
+    const units = S.units.filter(u => u.live && (!S.pickU.size || S.pickU.has(u.id))), fields = S.fields.filter(f => !gone(f) && (S.pickF.size ? S.pickF.has(f.id) && (f.live || f.auto || f.own) : f.live || f.own)), search = OPT.auto && !S.pickF.size;
     S.busy = true; S.stop = false; viewNo++;
     note(''); head(); progress(0.02);
     const failed = [], noSensor = [], chunks = [], fids = new Set(fields.map(f => f.id)), done = [];
@@ -301,7 +304,7 @@
           for (const x of p.t) hours.add(Math.floor(x / HOUR));
           for (const f of fields) for (const w of HA.detect(p, f, f.auto ? Object.assign({}, OPT, { minRun: 20 }) : OPT)) {
             bind = bind || await api.bindings(u.id, from, to);
-            found.push(record(w, u, f, f.auto && f.auto.gap));
+            found.push(record(w, u, f, (f.auto || f.own || {}).gap));
           }
           if (search) for (const x of HA.auto.patches(p, fields, OPT)) list.push(Object.assign(x, { u }));
           progress(++k / steps * 0.8); await pause();
@@ -384,7 +387,7 @@
       await tick(); if (gone()) return;
     }
     S.works = works; S.total = total; progress(null);
-    if (S.sel && !(S.sel.field ? works.includes(S.sel) : total.has(S.sel))) { S.sel = null; layers.o.clearLayers(); $('#card').hidden = true; }
+    if (S.sel && !(S.sel.field ? works.includes(S.sel) : total.has(S.sel) || (S.sel.own && !gone(S.sel) && S.fields.includes(S.sel)))) { S.sel = null; layers.o.clearLayers(); $('#card').hidden = true; }
     draw(); head();
     if (jump && total.size) fit([...total.keys()]);
   }
@@ -467,18 +470,64 @@
     layers = { f: L.layerGroup().addTo(map), o: L.layerGroup().addTo(map) };
     if (S.fields.length) fit(S.fields);
   }
-  function fit(fs) { if (!fs.length) return; map.fitBounds(L.latLngBounds(fs.flatMap(f => [[f.llbox[0], f.llbox[1]], [f.llbox[2], f.llbox[3]]])), { padding: [30, 30], animate: false }); }
+  function fit(fs) { fs = fs.filter(f => !gone(f)); if (!fs.length || edit) return; map.fitBounds(L.latLngBounds(fs.flatMap(f => [[f.llbox[0], f.llbox[1]], [f.llbox[2], f.llbox[3]]])), { paddingTopLeft: [30, 64], paddingBottomRight: [64, 30 + ($('#card').hidden ? 0 : Math.min($('#card').offsetHeight + 20, $('#map').offsetHeight * .55))], animate: false }); }
   function paintFields() {
     layers.f.clearLayers();
     const has = new Map(); for (const [f, r] of S.total) has.set(f, r);
     for (const f of S.fields) {
-      if ((S.pickF.size && !S.pickF.has(f.id)) || (!f.live && !has.has(f))) continue;
+      if ((S.pickF.size && !S.pickF.has(f.id)) || gone(f) || (!f.live && !f.own && !has.has(f)) || (edit && edit.f === f)) continue;
       const r = has.get(f), on = S.sel && (S.sel === f || S.sel.field === f);
       const p = L.polygon(f.ll, { dashArray: f.auto ? '7 6' : null, color: on ? '#fff' : f.auto ? '#ffd24a' : r ? '#8dc63f' : '#dfe8e0', weight: on ? 3 : 2, fillColor: '#5e9a2a', fillOpacity: on || !r ? 0.04 : 0.15 + 0.45 * Math.min(1, r.covered / f.area) });
       p.bindTooltip(h('span', {}, fname(f) + (r ? ' · ' + pct(r.covered, f.area) : '')), { permanent: S.fields.length <= 60, direction: 'center', className: 'lbl' });
-      p.on('click', () => { if (has.has(f)) { S.open.add('field' + f.key); select(f); } });
+      p.on('click', () => { if (!edit && (has.has(f) || f.own)) { S.open.add('field' + f.key); select(f); } });
       layers.f.addLayer(p);
     }
+  }
+  /* ---------- рисование полей ---------- */
+  function startEdit(f) {
+    if (S.busy || edit) return;
+    const name = f ? f.name : t('field') + ' ' + (1 + S.fields.filter(x => x.own && !gone(x)).length);
+    edit = { f, name, pts: f ? f.ll.map(p => p.slice()) : [], closed: !!f, hist: [] };
+    S.sel = null; layers.o.clearLayers(); note(''); draw(); mountEdit(); if (f) $('#pen input').select();
+  }
+  function mountEdit() {
+    const box = $('#pen'), area = h('b'), hint = h('span', { cls: 'hint' }), ok = h('button', { cls: 'go' }, t('save')), back = h('button', { type: 'button', onclick: () => edit.ed.undo() }, t('undo'));
+    const shown = () => {
+      const f = edit.pts.length > 2 && HA.makeField({ id: 0, rid: 0, name: '', type: 2, points: edit.pts.map(p => ({ lat: p[0], lon: p[1] })) }), x = edit.pts.length > 3 && HA.crossed(edit.pts);
+      area.textContent = (f && !x ? ha(f.area) : '—') + ' ' + t('ha');
+      hint.textContent = x && edit.closed ? t('dCross') : t(edit.closed ? 'dEdit' : 'dHint'); hint.classList.toggle('bad', !!x && edit.closed);
+      ok.disabled = !f || x; back.disabled = !edit.hist.length;
+    };
+    edit.ed = HA.editor(map, edit, shown);
+    box.replaceChildren(h('form', { onsubmit: e => { e.preventDefault(); saveEdit(); } },
+      h('input', { value: edit.name, maxlength: 60, 'aria-label': t('name'), oninput: e => { edit.name = e.target.value; } }), area, back, h('button', { type: 'button', onclick: () => endEdit(edit.f) }, t('cancel')), ok), hint);
+    box.hidden = false; $('#draw').hidden = $('#card').hidden = true; shown(); head();
+  }
+  function endEdit(sel) {
+    edit.ed.stop(); edit = null; $('#pen').hidden = true; $('#draw').hidden = false; head(); draw();
+    if (sel) select(sel, true);
+  }
+  /* Новый контур получает свой ключ, а посчитанные работы переходят на него и пересчитываются по сохранённому треку */
+  async function saveEdit() {
+    const { f: was, pts, name } = edit, now = Date.now();
+    const f = HA.makeField({ id: 0, rid: 0, name: name.trim() || t('field'), type: 2, points: pts.map(p => ({ lat: p[0], lon: p[1] })) });
+    if (!f || HA.crossed(pts)) return;
+    f.id = was && was.own ? was.id : 'own_' + now.toString(36) + Math.random().toString(36).slice(2, 6);
+    f.own = { at: now, off: false, gap: was && was.own ? was.own.gap : null }; f.key = HA.db.fieldKey(f);
+    if (was && was.own) HA.db.rehome(B, was, f);
+    B.fields.set(f.key, f);
+    /* участки, найденные по треку на этом же месте, становятся этим полем */
+    for (const a of [...B.fields.values()]) if (a.auto && !a.auto.off && (a === was || HA.auto.overlap(a, f) > 0.5)) {
+      HA.db.rehome(B, a, f); f.own.gap = f.own.gap || a.auto.gap; a.auto.off = true; a.auto.at = now; B.fields.set(a.key, a); S.pickF.delete(a.id);
+    }
+    if (S.pickF.size) S.pickF.add(f.id);
+    adopt(); endEdit(); touched(); await view(); select(f);
+    const x = S.fields.filter(o => o !== f && !gone(o) && !o.old && (o.live || o.own) && HA.auto.overlap(o, f) > 0.05);
+    note(x.length ? t('drawnX') + ' ' + x.map(fname).join(', ') : t('drawn'), true);
+  }
+  async function dropField(f) {
+    if (!await ask(t('delQ') + ' ' + f.name, t('delF'))) return;
+    HA.db.reject(B, f, Date.now()); S.pickF.delete(f.id); S.sel = null; layers.o.clearLayers(); $('#card').hidden = true; touched(); view();
   }
   function overlay(c, f) {
     const g = c.grid, k = Math.max(1, Math.ceil(Math.max(g.w, g.h) / 2000)), W = Math.ceil(g.w / k), H = Math.ceil(g.h / k);
@@ -510,8 +559,8 @@
       layers.o.addLayer(L.polyline(lines, { color: '#0b2d5c', weight: 1, opacity: .75, interactive: false }));
     }
     if (c) for (const g of c.gaps.slice(0, 30)) layers.o.addLayer(L.circleMarker([g.lat, g.lon], { radius: 5, color: '#fff', weight: 1.5, fillColor: '#cf3b2c', fillOpacity: 1 }).bindTooltip(t('gap') + ': ' + ha(g.area) + ' ' + t('ha')));
-    if (changed && !keep) fit([f]);
     card(x, c, ws);
+    if (changed && !keep) fit([f]);
   }
   function card(x, c, ws) {
     const f = x.field || x, isW = !!x.field, box = $('#card'), cell = (a, b, col) => h('div', {}, h('dt', {}, col && h('i', { cls: 'dot', style: 'background:' + col }), a), h('dd', {}, b)), u = t('ha');
@@ -525,8 +574,10 @@
       isW ? h('div', { cls: 'act' }, h('label', {}, t('width') + ' ', h('input', { type: 'number', min: 0, step: '0.1', value: x.width || '', onchange: e => setWidth(x.unit, 'width', e.target.value) })),
         h('label', {}, t('shift') + ' ', h('input', { type: 'number', step: '0.1', value: x.offset || 0, onchange: e => setWidth(x.unit, 'offset', e.target.value) })),
         h('button', { onclick: async () => { x.off = !x.off; x.at = Date.now(); touched(); await view(); if (S.sel) card(x, c, ws); } }, t(x.off ? 'back' : 'skip')), guessed(x) && h('span', { style: 'color:var(--mut)' }, t('guessH')))
+        : f.own ? h('div', { cls: 'act' }, h('label', {}, t('name') + ' ', h('input', { value: f.name, maxlength: 60, onchange: e => { f.name = e.target.value.trim() || f.name; f.own.at = Date.now(); touched(); draw(); card(x, c, ws); } })),
+          h('button', { onclick: () => startEdit(f) }, t('editF')), h('button', { onclick: () => dropField(f) }, t('delF')), h('span', { style: 'color:var(--mut)' }, ha(f.area) + ' ' + t('ha') + '. ' + t('ownH')))
         : f.auto ? h('div', { cls: 'act' }, h('label', {}, t('name') + ' ', h('input', { value: f.name, maxlength: 60, onchange: e => { f.name = e.target.value.trim() || f.name; f.auto.at = Date.now(); touched(); draw(); card(x, c, ws); } })),
-          h('button', { onclick: () => { HA.db.reject(B, f, Date.now()); S.pickF.delete(f.id); touched(); view(); } }, t('notField')), h('span', { style: 'color:var(--mut)' }, t('autoH'))) : '');
+          h('button', { onclick: () => { HA.db.reject(B, f, Date.now()); S.pickF.delete(f.id); touched(); view(); } }, t('notField')), h('button', { onclick: () => startEdit(f) }, t('editF')), h('span', { style: 'color:var(--mut)' }, t('autoH'))) : '');
   }
 
   /* ---------- настройки и Excel ---------- */

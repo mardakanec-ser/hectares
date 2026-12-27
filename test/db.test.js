@@ -50,3 +50,16 @@ test('отклонённый участок не возвращается из �
   D.merge(d, await D.fromBlob(old)); A.equal(d.works.size, 0); A.equal(d.fields.get(p.key).auto.off, true);
   const e = D.empty('h'); D.merge(e, await D.fromBlob(old)); D.merge(e, await D.fromBlob(await D.toBlob(d))); A.equal(e.works.size, 0);
 });
+const own = (x, id, at) => { const p = plot(x, id, at); delete p.auto; p.id = 'own_' + id; p.own = { at, off: false }; p.key = D.fieldKey(p); return p; };
+test('нарисованное поле без работ сохраняется в файле', async () => {
+  const d = base(), p = own(0, 'a', 5); d.fields.set(p.key, p); const e = await D.fromBlob(await D.toBlob(d)); A.deepEqual(e.fields.get(p.key).own, { at: 5, off: false, gap: null }); A.equal(e.fields.get(p.key).id, 'own_a');
+});
+test('у нарисованного поля остаётся поздний контур, в любом порядке', async () => {
+  for (const flip of [0, 1]) {
+    const a = withPlot(own(0, 'a', 5), { at: 5 }), b = withPlot(own(0.001, 'a', 6), { at: 6 }), [x, y] = flip ? [b, a] : [a, b], key = own(0.001, 'a', 6).key;
+    D.merge(x, await D.fromBlob(await D.toBlob(y))); const f = [...x.fields.values()].filter(q => q.own); A.equal(f.length, 1); A.equal(f[0].key, key); A.equal(x.works.size, 1); A.equal([...x.works.values()][0].fk, key);
+  }
+});
+test('удалённое нарисованное поле не возвращается из старого файла', async () => {
+  const p = own(0, 'a', 5), d = withPlot(p), old = await D.toBlob(d); D.reject(d, p, 500); D.merge(d, await D.fromBlob(old)); A.equal(d.works.size, 0); A.equal(d.fields.get(p.key).own.off, true);
+});
