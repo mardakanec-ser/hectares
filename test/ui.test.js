@@ -37,8 +37,11 @@ test('вход из Wialon Local и расчёт', async () => {
     await p.click('.item'); A.equal(await p.locator('.item.sub b').innerText(), 'Test <b>unit</b>');
     /* настройки сохраняются, шапка скрывается и возвращается */
     await p.click('#banner button'); A.equal(await p.isVisible('#banner'), false);
-    await p.click('header button:text-is("Настройки")'); await p.locator('dialog label', { hasText: 'Показывать шапку' }).locator('input').check(); await p.locator('dialog input[type=number]').nth(1).fill('30'); await p.click('dialog button.go');
+    await p.click('header button:has-text("Настройки")'); await p.locator('dialog label', { hasText: 'Показывать шапку' }).locator('input').check(); await p.locator('dialog input[type=number]').nth(1).fill('30'); await p.click('dialog button.go');
     A.equal(await p.isVisible('dialog'), false); A.equal(await p.isVisible('#banner'), true); A.equal(await p.evaluate(() => JSON.parse(localStorage['ha.opt']).maxSpeed), 30);
+    /* при смене языка кнопки и карта остаются на местах */
+    const at = () => p.evaluate(() => [...document.querySelectorAll('header button, header input, #tabs button, #map')].map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); })), ru = await at();
+    for (const [l, word] of [['az', 'Hesabla'], ['en', 'Calculate'], ['ru', 'Посчитать']]) { await p.click(`[data-l=${l}]`); A.equal(await p.innerText('#go'), word); A.deepEqual(await at(), ru, 'раскладка ' + l); }
     /* круг: скачать, открыть в чистом браузере, загрузить дважды, пересчитать */
     const total = q => q.innerText('#kpi .big'), was = await total(p);
     await p.click('.item.sub'); await p.fill('#card input >> nth=0', '8'); await p.press('#card input >> nth=0', 'Enter'); await p.waitForFunction(w => document.querySelector('#kpi .big').innerText !== w, was);
